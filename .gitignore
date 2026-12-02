@@ -1,0 +1,11 @@
+
+build/
+DerivedData/
+*.xcuserstate
+*.xcuserdatad/
+*.moved-aside
+.DS_Store
+*~lock~
+*.af
+*.png
+*.jpeg

@@ -10,26 +10,40 @@
       "Base",
     ],
   },
+  "packages": [
+    {
+      "kind": "local",
+      "path": "Vendor/ID3TagEditor",
+    },
+  ],
   "files": [
     { "kind": "folder", "path": "MediaTag", "target-membership": [ "MediaTag" ] },
+    { "kind": "group", "name": "Frameworks" },
     {
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/MediaTag.app", "id": "4AE7411730B9DA570077BDDC", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/MediaTag.app", "id": "4A0F959830C0A06E005517EE", "type": "wrapper.application", "index": false },
       ],
     },
   ],
   "targets": [
     {
       "name": "MediaTag",
-      "id": "4AE7411630B9DA570077BDDC",
+      "id": "4A0F959730C0A06E005517EE",
       "product": "Products/MediaTag.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+      ],
+      "package-product-members": [
+        {
+          "package": "ID3TagEditor",
+          "product-name": "ID3TagEditor",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
