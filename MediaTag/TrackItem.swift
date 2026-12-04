@@ -10,11 +10,16 @@ import UniformTypeIdentifiers
 struct TrackItem: Identifiable, Hashable {
     let id = UUID()
     var url: URL
-    var title: String
-    var artist: String
-    var album: String
+    var title: String?
+    var artist: String?
+    var album: String?
+    var albumArtist: String?
+    var genre: String?
+    var year: String?
     var trackNumber: String?
     var discNumber: Int?
+    var comment: String?
+    
     var trackTotal: Int?
     var discTotal: Int?
     var trackNumberWidth: Int? = nil
@@ -52,18 +57,11 @@ struct TrackItem: Identifiable, Hashable {
         guard let discNumber else { return "—" }
         return "\(discNumber)"
     }
+    
+    var sortTitle: String { title ?? "" }
+    var sortArtist: String { artist ?? "" }
+    var sortAlbum: String { album ?? "" }
 }
 
 
 
-
-
-/*
-extension TrackItem {
-    static let sampleTracks: [TrackItem] = [
-        TrackItem(url: URL(fileURLWithPath: "/Audiobooks/Part 01.mp3"), title: "Chapter 1 - The Arrival", artist: "Narrator A", album: "Book One", trackNumber: 1, discNumber: 1, artworkBytes: 120_000),
-        TrackItem(url: URL(fileURLWithPath: "/Audiobooks/Part 02.mp3"), title: "Chapter 2 - Crossing", artist: "Narrator A", album: "Book One", trackNumber: 2, discNumber: 1, artworkBytes: 1_850_000, isDirty: true),
-        TrackItem(url: URL(fileURLWithPath: "/Music/Track 01.mp3"), title: "Night Drive", artist: "Band X", album: "Late Sessions", trackNumber: 1, discNumber: 1, artworkBytes: 85_000)
-    ]
-}
-*/

@@ -8,7 +8,7 @@
 import SwiftUI
 
 enum EditableTrackField: Hashable {
-    case title, artist, album, discNumber, trackNumber
+    case title, artist, album, discNumber, trackNumber, albumArtist, genre, year, comment
 }
 
 
@@ -16,18 +16,25 @@ struct InspectorPane: View {
     @Binding var tracks: [TrackItem]
     let selectedIDs: Set<UUID>
     @Binding var lastActionSummary: String
-
+    
     @State private var titleDraft = ""
     @State private var artistDraft = ""
     @State private var albumDraft = ""
     @State private var discDraft = ""
     @State private var trackDraft = ""
-    @State private var dirtyFields: Set<EditableTrackField> = []
+    
+    @State private var albumArtistDraft = ""
+    @State private var genreDraft = ""
+    @State private var yearDraft = ""
+    @State private var commentDraft = ""
 
+    
+    @State private var dirtyFields: Set<EditableTrackField> = []
+    
     private var selectedTracks: [TrackItem] {
         tracks.filter { selectedIDs.contains($0.id) }
     }
-
+    
     var body: some View {
         Form {
             Section("Selection") {
@@ -36,30 +43,45 @@ struct InspectorPane: View {
                         .monospacedDigit()
                 }
             }
-
-            Section("Tags") {
+            
+            Section("Identity") {
                 LabeledContent("Title") {
                     TextField("", text: draftBinding($titleDraft, field: .title))
                 }
-
+                
                 LabeledContent("Artist") {
                     TextField("", text: draftBinding($artistDraft, field: .artist))
                 }
-
+                
                 LabeledContent("Album") {
                     TextField("", text: draftBinding($albumDraft, field: .album))
                 }
-
+                LabeledContent("Album Artist") {
+                    TextField("", text: draftBinding($albumArtistDraft, field: .albumArtist))
+                }
+                
                 LabeledContent("Disc Number") {
                     TextField("", text: draftBinding($discDraft, field: .discNumber))
                         .frame(width: 90)
                         .monospacedDigit()
                 }
-
+                
                 LabeledContent("Track Number") {
                     TextField("", text: draftBinding($trackDraft, field: .trackNumber))
                         .frame(width: 90)
                         .monospacedDigit()
+                }
+            }
+            
+            Section("Details") {
+                LabeledContent("Genre") {
+                    TextField("", text: draftBinding($genreDraft, field: .genre))
+                }
+                LabeledContent("Year") {
+                    TextField("", text: draftBinding($yearDraft, field: .year))
+                }
+                LabeledContent("Comment") {
+                    TextField("", text: draftBinding($commentDraft, field: .comment))
                 }
             }
             
@@ -84,9 +106,9 @@ struct InspectorPane: View {
                     }
                     Spacer()
                 }
-            
+                
             }
-
+            
             Section {
                 HStack {
                     Spacer()
@@ -148,11 +170,17 @@ struct InspectorPane: View {
 
     private func reloadDrafts() {
         let current = selectedTracks
-        titleDraft = resolvedString(for: current) { Optional($0.title) }
-        artistDraft = resolvedString(for: current) { Optional($0.artist) }
-        albumDraft = resolvedString(for: current) { Optional($0.album) }
+        titleDraft = resolvedString(for: current) { $0.title ?? "" }
+        artistDraft = resolvedString(for: current) { $0.artist ?? ""  }
+        albumDraft = resolvedString(for: current) { $0.album ?? "" }
         discDraft = resolvedIntString(for: current, keyPath: \.discNumber)
         trackDraft = resolvedString(for: current) { $0.trackNumber }
+        albumArtistDraft = resolvedString(for: current) { $0.albumArtist ?? "" }
+        genreDraft = resolvedString(for: current) { $0.genre ?? "" }
+        yearDraft = resolvedString(for: current) { $0.year ?? "" }
+        commentDraft = resolvedString(for: current) { $0.comment ?? "" }
+        
+        
         dirtyFields.removeAll()
     }
 
@@ -175,6 +203,14 @@ struct InspectorPane: View {
         return first.map(String.init) ?? ""
     }
 
+    
+    private func resolvedFieldValue(_ values: [String?]) -> String {
+        let normalized = values.map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let first = normalized.first else { return "" }
+        return normalized.allSatisfy { $0 == first } ? first : "<varies>"
+    }
+    
+    
     private func applyInspectorEdits() {
         guard !dirtyFields.isEmpty else { return }
 
@@ -195,6 +231,11 @@ struct InspectorPane: View {
                 tracks[i].album = albumDraft
                 changed = true
             }
+            if dirtyFields.contains(.albumArtist), albumArtistDraft != "<varies>" {
+                let trimmed = albumArtistDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                tracks[i].albumArtist = trimmed.isEmpty ? nil : trimmed
+                changed = true
+            }
             if dirtyFields.contains(.discNumber), discDraft != "<varies>" {
                 tracks[i].discNumber = parsedDisc.map { max(1, $0) }
                 changed = true
@@ -203,6 +244,21 @@ struct InspectorPane: View {
                 let trimmedTrack = trackDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                 tracks[i].trackNumber = trimmedTrack.isEmpty ? nil : trimmedTrack
                 tracks[i].trackNumberWidth = nil
+                changed = true
+            }
+            if dirtyFields.contains(.genre), genreDraft != "<varies>" {
+                let trimmed = genreDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                tracks[i].genre = trimmed.isEmpty ? nil : trimmed
+                changed = true
+            }
+            if dirtyFields.contains(.year), yearDraft != "<varies>" {
+                let trimmed = yearDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                tracks[i].year = trimmed.isEmpty ? nil : trimmed
+                changed = true
+            }
+            if dirtyFields.contains(.comment), commentDraft != "<varies>" {
+                let trimmed = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                tracks[i].comment = trimmed.isEmpty ? nil : trimmed
                 changed = true
             }
 

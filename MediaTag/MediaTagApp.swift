@@ -11,7 +11,9 @@ import SwiftUI
 struct MediaTagApp: App {
     @FocusedValue(\.saveAction) private var saveAction
     @FocusedValue(\.renumberAction) private var renumberAction
-
+    @FocusedValue(\.showTagRenamer) private var showTagRenamer
+    
+    
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -30,6 +32,14 @@ struct MediaTagApp: App {
                     renumberAction?()
                 }
                 .disabled(renumberAction == nil)
+            }
+            
+            CommandMenu("Tags") {
+                Button("Format Tags with Pattern…") {
+                    showTagRenamer?.wrappedValue = true
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(showTagRenamer == nil)
             }
         }
     }

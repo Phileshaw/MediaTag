@@ -14,24 +14,36 @@ private protocol TagBuilderCommon: AnyObject {
     @discardableResult func title(frame: ID3FrameWithStringContent) -> Self
     @discardableResult func artist(frame: ID3FrameWithStringContent) -> Self
     @discardableResult func album(frame: ID3FrameWithStringContent) -> Self
+    @discardableResult func albumArtist(frame: ID3FrameWithStringContent) -> Self
+    @discardableResult func genre(frame: ID3FrameGenre) -> Self
+    @discardableResult func comment(language: ID3FrameContentLanguage, frame: ID3FrameWithLocalizedContent) -> Self
     @discardableResult func trackPosition(frame: ID3FramePartOfTotal) -> Self
     @discardableResult func discPosition(frame: ID3FramePartOfTotal) -> Self
-    @discardableResult func genre(frame: ID3FrameGenre) -> Self
     @discardableResult func attachedPicture(pictureType: ID3PictureType, frame: ID3FrameAttachedPicture) -> Self
     func build() -> ID3Tag
 }
 
-extension ID32v2TagBuilder: TagBuilderCommon {}
-extension ID32v3TagBuilder: TagBuilderCommon {}
-extension ID32v4TagBuilder: TagBuilderCommon {}
+private protocol TagBuilderV2: TagBuilderCommon {
+    @discardableResult func recordingYear(frame: ID3FrameWithIntegerContent) -> Self
 
+}
 
+private protocol TagBuilderV4: TagBuilderCommon {
+    @discardableResult func recordingDateTime(frame: ID3FrameRecordingDateTime) -> Self
+}
 
+extension ID32v2TagBuilder: TagBuilderV2 {}
+extension ID32v3TagBuilder: TagBuilderV2 {}
+extension ID32v4TagBuilder: TagBuilderV4 {}
 
 struct ParsedTagMetadata {
     var title: String?
     var artist: String?
     var album: String?
+    var albumArtist: String?
+    var genre: String?
+    var year: String?
+    var comment: String?
     var trackNumber: String?
     var trackTotal: Int?
     var discNumber: Int?
@@ -46,27 +58,58 @@ struct ID3TagService {
         guard let tag = try? editor.read(from: url.path) else {
             return ParsedTagMetadata()
         }
-        
+
         let reader = ID3TagContentReader(id3Tag: tag)
         let artworkData = reader.attachedPictures().first?.picture
-        
+
         let title = nonEmptyTrimmed(reader.title())
         let artist = nonEmptyTrimmed(reader.artist())
         let album = nonEmptyTrimmed(reader.album())
+        let albumArtist = nonEmptyTrimmed(reader.albumArtist())
+
+        let genre: String? = {
+            guard let genreFrame = reader.genre() else { return nil }
+            if let desc = nonEmptyTrimmed(genreFrame.description) {
+                return desc
+            }
+            if let id = genreFrame.identifier {
+                return nonEmptyTrimmed(String(describing: id))
+            }
+            return nil
+        }()
+
+        let year: String? = {
+            if let y = reader.recordingYear() {
+                return String(y)
+            }
+            if let y = reader.recordingDateTime()?.year {
+                return String(y)
+            }
+            return nil
+        }()
+
+        let comments = reader.comments()
+        let c = comments.first(where: { $0.language == ID3FrameContentLanguage.eng })?.content ?? comments.first?.content
+        let comment = nonEmptyTrimmed(c)
+
         let trackPos = reader.trackPosition()
         let discPos = reader.discPosition()
-        
+
         let trackNumber: String? = trackPos.flatMap { pos in
             if let raw = nonEmptyTrimmed(pos.rawValue) {
                 return raw
             }
             return String(pos.position)
         }
-        
+
         return ParsedTagMetadata(
             title: title,
             artist: artist,
             album: album,
+            albumArtist: albumArtist,
+            genre: genre,
+            year: year,
+            comment: comment,
             trackNumber: trackNumber,
             trackTotal: trackPos?.total,
             discNumber: discPos?.position,
@@ -74,6 +117,7 @@ struct ID3TagService {
             artworkData: artworkData
         )
     }
+
     
 
     
@@ -160,14 +204,14 @@ struct ID3TagService {
 
     private func configureV2(_ builder: ID32v2TagBuilder, existing: ID3Tag?, track: TrackItem) {
         applyCommonFrames(
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
+            track: track,
             existing: existing,
             setTitle: { _ = builder.title(frame: $0) },
             setArtist: { _ = builder.artist(frame: $0) },
             setAlbum: { _ = builder.album(frame: $0) },
+            setAlbumArtist: { _ = builder.albumArtist(frame: $0) },
             setGenre: { _ = builder.genre(frame: $0) },
+            setComment: { _ = builder.comment(language: .eng, frame: $0) },
             setArtwork: { _ = builder.attachedPicture(pictureType: $0, frame: $1) }
         )
 
@@ -190,19 +234,23 @@ struct ID3TagService {
         if let discNumber = track.discNumber {
             let existingTotal = (existing?.frames[.discPosition] as? ID3FramePartOfTotal)?.total
             _ = builder.discPosition(frame: ID3FramePartOfTotal(part: discNumber, total: existingTotal))
+        }
+        
+        if let yearStr = nonEmptyTrimmed(track.year), let yearInt = Int(yearStr) {
+            _ = builder.recordingYear(frame: ID3FrameWithIntegerContent(value: yearInt))
         }
     }
     
     private func configureV3(_ builder: ID32v3TagBuilder, existing: ID3Tag?, track: TrackItem) {
         applyCommonFrames(
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
+            track: track,
             existing: existing,
             setTitle: { _ = builder.title(frame: $0) },
             setArtist: { _ = builder.artist(frame: $0) },
             setAlbum: { _ = builder.album(frame: $0) },
+            setAlbumArtist: { _ = builder.albumArtist(frame: $0) },
             setGenre: { _ = builder.genre(frame: $0) },
+            setComment: { _ = builder.comment(language: .eng, frame: $0) },
             setArtwork: { _ = builder.attachedPicture(pictureType: $0, frame: $1) }
         )
 
@@ -226,18 +274,22 @@ struct ID3TagService {
             let existingTotal = (existing?.frames[.discPosition] as? ID3FramePartOfTotal)?.total
             _ = builder.discPosition(frame: ID3FramePartOfTotal(part: discNumber, total: existingTotal))
         }
+        
+        if let yearStr = nonEmptyTrimmed(track.year), let yearInt = Int(yearStr) {
+            _ = builder.recordingYear(frame: ID3FrameWithIntegerContent(value: yearInt))
+        }
     }
     
     private func configureV4(_ builder: ID32v4TagBuilder, existing: ID3Tag?, track: TrackItem) {
         applyCommonFrames(
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
+            track: track,
             existing: existing,
             setTitle: { _ = builder.title(frame: $0) },
             setArtist: { _ = builder.artist(frame: $0) },
             setAlbum: { _ = builder.album(frame: $0) },
+            setAlbumArtist: { _ = builder.albumArtist(frame: $0) },
             setGenre: { _ = builder.genre(frame: $0) },
+            setComment: { _ = builder.comment(language: .eng, frame: $0) },
             setArtwork: { _ = builder.attachedPicture(pictureType: $0, frame: $1) }
         )
 
@@ -256,39 +308,75 @@ struct ID3TagService {
             let existingTotal = (existing?.frames[.discPosition] as? ID3FramePartOfTotal)?.total
             _ = builder.discPosition(frame: ID3FramePartOfTotal(part: discNumber, total: existingTotal))
         }
+        
+        if let yearStr = nonEmptyTrimmed(track.year),
+           yearStr != "<varies>" {
+            let parts = yearStr.split(separator: "-")
+            let yearInt = parts.first.flatMap { Int($0) } ?? Int(yearStr)
+            let monthInt = parts.count > 1 ? Int(parts[1]) : nil
+            let dayInt = parts.count > 2 ? Int(parts[2]) : nil
+
+            if let yearInt {
+                let recordingDate = RecordingDate(
+                    day: dayInt,
+                    month: monthInt,
+                    year: yearInt
+                )
+                let dateTime = RecordingDateTime(date: recordingDate, time: nil)
+                _ = builder.recordingDateTime(frame: ID3FrameRecordingDateTime(recordingDateTime: dateTime))
+            }
+        }
     }
     
     private func applyCommonFrames(
-        title: String,
-        artist: String,
-        album: String,
+        track: TrackItem,
         existing: ID3Tag?,
         setTitle: (ID3FrameWithStringContent) -> Void,
         setArtist: (ID3FrameWithStringContent) -> Void,
         setAlbum: (ID3FrameWithStringContent) -> Void,
+        setAlbumArtist: ((ID3FrameWithStringContent) -> Void)? = nil,
         setGenre: (ID3FrameGenre) -> Void,
+        setComment: ((ID3FrameWithLocalizedContent) -> Void)? = nil,
         setArtwork: (ID3PictureType, ID3FrameAttachedPicture) -> Void
     ) {
-        if let existing {
-            if let genreFrame = existing.frames[.genre] as? ID3FrameGenre {
-                setGenre(genreFrame)
-            }
-            if let artworkFrame = existing.frames[.attachedPicture(.frontCover)] as? ID3FrameAttachedPicture {
-                setArtwork(.frontCover, artworkFrame)
-            }
+        if let existing,
+           let artworkFrame = existing.frames[.attachedPicture(.frontCover)] as? ID3FrameAttachedPicture {
+            setArtwork(.frontCover, artworkFrame)
         }
 
-        if !title.isEmpty {
+        if let title = nonEmptyTrimmed(track.title) {
             setTitle(ID3FrameWithStringContent(content: title))
         }
-        if !artist.isEmpty {
+        if let artist = nonEmptyTrimmed(track.artist) {
             setArtist(ID3FrameWithStringContent(content: artist))
         }
-        if !album.isEmpty {
+        if let album = nonEmptyTrimmed(track.album) {
             setAlbum(ID3FrameWithStringContent(content: album))
+        }
+        if let albumArtistText = nonEmptyTrimmed(track.albumArtist),
+           albumArtistText != "<varies>" {
+            setAlbumArtist?(ID3FrameWithStringContent(content: albumArtistText))
+        }
+        if let genreText = nonEmptyTrimmed(track.genre),
+           genreText != "<varies>" {
+            setGenre(ID3FrameGenre(genre: nil, description: genreText))
+        }
+        if let commentText = nonEmptyTrimmed(track.comment),
+           commentText != "<varies>" {
+            let existingComment = existing?.frames[.comment(.eng)] as? ID3FrameWithLocalizedContent
+            let contentDescription = existingComment?.contentDescription ?? ""
+            let commentFrame = ID3FrameWithLocalizedContent(
+                language: .eng,
+                contentDescription: contentDescription,
+                content: commentText
+            )
+            setComment?(commentFrame)
         }
     }
     
+
+    
+    /*
     private func readRawTRCK(from url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -334,6 +422,7 @@ struct ID3TagService {
 
         return nil
     }
+    
     private func writeRawTRCK(_ value: String, to fileURL: URL) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -438,7 +527,6 @@ struct ID3TagService {
         try updated.write(to: fileURL, options: .atomic)
     }
     
-    
     private func decodeID3TextFrameBody(_ body: Data.SubSequence) -> String? {
         guard let encodingByte = body.first else { return nil }
         let textBytes = Data(body.dropFirst())
@@ -526,4 +614,6 @@ struct ID3TagService {
     private func decodeBigEndianUInt32(_ b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> Int {
         (Int(b0) << 24) | (Int(b1) << 16) | (Int(b2) << 8) | Int(b3)
     }
+    */
+    
 }

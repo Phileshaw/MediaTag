@@ -25,6 +25,10 @@ private struct RenumberActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct ShowTagRenamerKey: FocusedValueKey {
+    typealias Value = Binding<Bool>
+}
+
 extension FocusedValues {
     var saveAction: (() -> Void)? {
         get { self[SaveActionKey.self] }
@@ -35,6 +39,11 @@ extension FocusedValues {
         get { self[RenumberActionKey.self] }
         set { self[RenumberActionKey.self] = newValue }
     }
+    
+    var showTagRenamer: Binding<Bool>? {
+            get { self[ShowTagRenamerKey.self] }
+            set { self[ShowTagRenamerKey.self] = newValue }
+        }
 }
 struct ContentView: View {
     @State private var tracks: [TrackItem] = []
@@ -55,6 +64,8 @@ struct ContentView: View {
     @State private var savedProgress: Double = 0
     @State private var saveErrorMessage: String?
     
+    @StateObject private var patternStore = TagPatternStore()
+    @State private var showingTagRenamer = false
     
     private var sortedTracks: [TrackItem] {
         tracks.sorted(using: sortOrder)
@@ -108,6 +119,14 @@ struct ContentView: View {
                             .padding(.horizontal)
                     }
                 }
+                ToolbarItem {
+                    Button {
+                        showingTagRenamer = true
+                    } label: {
+                        Label("Format Tags", systemImage: "text.badge.plus")
+                    }
+                    .disabled(selectedTracks.isEmpty) // or tracks.isEmpty if operating on all loaded tracks
+                }
             }
             
             .alert("Save Failed", isPresented: Binding(
@@ -133,6 +152,16 @@ struct ContentView: View {
                     )
                 }
             }
+            
+            .sheet(isPresented: $showingTagRenamer) {
+                TagRenamerSheet(
+                    tracks: selectedTracks.isEmpty ? tracks : selectedTracks,
+                    patternStore: patternStore
+                ) { appliedSteps in
+                    // Apply `appliedSteps` to target tracks and write via ID3TagService
+                }
+            }
+            .focusedSceneValue(\.showTagRenamer, $showingTagRenamer)
             
             
         } detail: {
@@ -213,20 +242,20 @@ struct ContentView: View {
             }
             .width(min: 55, ideal: 70)
 
-            TableColumn("Title", value: \.title) { track in
-                Text(track.title)
+            TableColumn("Title", value: \.sortTitle) { track in
+                Text(track.title ?? "")
                     .lineLimit(1)
             }
             .width(min: 140, ideal: 220)
 
-            TableColumn("Artist", value: \.artist) { track in
-                Text(track.artist)
+            TableColumn("Artist", value: \.sortArtist) { track in
+                Text(track.artist ?? "")
                     .lineLimit(1)
             }
             .width(min: 120, ideal: 180)
 
-            TableColumn("Album", value: \.album) { track in
-                Text(track.album)
+            TableColumn("Album", value: \.sortAlbum) { track in
+                Text(track.album ?? "")
                     .lineLimit(1)
             }
             .width(min: 120, ideal: 180)
@@ -278,14 +307,23 @@ struct ContentView: View {
             let cleanTitle = (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle(fileURL)
             let cleanArtist = (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist"
             let cleanAlbum = (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album"
-
+            let cleanAlbumArtist = (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : ""
+            let cleanGenre = (meta.genre?.isEmpty == false) ? meta.genre! : ""
+            let cleanYear = (meta.year?.isEmpty == false) ? meta.year! : ""
+            let cleanComment = (meta.comment?.isEmpty == false) ? meta.comment! : ""
+            
+            
             return TrackItem(
                 url: fileURL,
                 title: cleanTitle,
                 artist: cleanArtist,
                 album: cleanAlbum,
+                albumArtist: cleanAlbumArtist,
+                genre: cleanGenre,
+                year: cleanYear,
                 trackNumber: meta.trackNumber,
                 discNumber: meta.discNumber,
+                comment: cleanComment,
                 trackTotal: meta.trackTotal,
                 discTotal: meta.discTotal,
                 artworkData: meta.artworkData
