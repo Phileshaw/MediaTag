@@ -76,6 +76,8 @@ enum TrackRenumberer {
         startNumber: Int,
         useLeadingZeros: Bool
     ) -> String {
+        
+        
         let safeStart = max(1, startNumber)
         let targetIDs = selectedIDs.isEmpty ? Set(tracks.map(\.id)) : selectedIDs
         let orderedTargets = sortedOrder.filter { targetIDs.contains($0) }

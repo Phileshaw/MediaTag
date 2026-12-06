@@ -6,13 +6,22 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension Notification.Name {
+    static let openAudioFiles = Notification.Name("MediaTag.openAudioFiles")
+}
+
 
 @main
 struct MediaTagApp: App {
     @FocusedValue(\.saveAction) private var saveAction
     @FocusedValue(\.renumberAction) private var renumberAction
     @FocusedValue(\.showTagRenamer) private var showTagRenamer
-    
+    @FocusedValue(\.undoTrackEdit) private var undoTrackEdit
+    @FocusedValue(\.redoTrackEdit) private var redoTrackEdit
+    @FocusedValue(\.canUndoTrackEdit) private var canUndo
+    @FocusedValue(\.canRedoTrackEdit) private var canRedo
     
     var body: some Scene {
         WindowGroup {
@@ -26,7 +35,28 @@ struct MediaTagApp: App {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(saveAction == nil)
             }
-
+            
+            CommandGroup(after: .newItem) {
+                Button("Open Audio Files…") {
+                    openFilesPanel()
+                }
+                .keyboardShortcut("o", modifiers: .command)
+            }
+            
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo Tag Change") {
+                    undoTrackEdit?()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!(canUndo ?? false))
+                
+                Button("Redo Tag Change") {
+                    redoTrackEdit?()
+                }
+                .keyboardShortcut("z", modifiers: [.shift, .command])
+                .disabled(!(canRedo ?? false))
+            }
+            
             CommandMenu("Tracks") {
                 Button("Renumber Track Numbers...") {
                     renumberAction?()
@@ -43,4 +73,23 @@ struct MediaTagApp: App {
             }
         }
     }
+    
+    private func openFilesPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Audio Files"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true // set to false if you only want individual files
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.mp3, .audio, .folder] // adjust to match what your importer accepts
+        
+        guard panel.runModal() == .OK else { return }
+        
+        NotificationCenter.default.post(
+            name: .openAudioFiles,
+            object: nil,
+            userInfo: ["urls": panel.urls]
+        )
+    }
 }
+
+

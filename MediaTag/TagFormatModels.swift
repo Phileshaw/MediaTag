@@ -18,6 +18,7 @@ enum TagField: String, CaseIterable, Identifiable, Codable {
     case track = "Track"
     case disc = "Disc"
     case comment = "Comment"
+    case filename = "File Name"
 
     var id: String { rawValue }
     var tokenName: String {

@@ -29,7 +29,7 @@ struct TrackItem: Identifiable, Hashable {
     var artworkBytes: Int? { artworkData?.count }
     var isDirty: Bool = false
     
-    var fileName: String { url.lastPathComponent }
+    var fileName: String?
     
     var sortTrackNumber: Int {
         guard let trackNumber, let numeric = Int(trackNumber) else {
@@ -61,6 +61,7 @@ struct TrackItem: Identifiable, Hashable {
     var sortTitle: String { title ?? "" }
     var sortArtist: String { artist ?? "" }
     var sortAlbum: String { album ?? "" }
+    var sortFileName: String { fileName ?? "" }
 }
 
 

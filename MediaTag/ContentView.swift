@@ -29,6 +29,29 @@ struct ShowTagRenamerKey: FocusedValueKey {
     typealias Value = Binding<Bool>
 }
 
+private struct UndoTrackEditKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct RedoTrackEditKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private struct CanUndoTrackEditKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
+private struct CanRedoTrackEditKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
+
+struct TrackSaveError: Identifiable, Equatable {
+    let id = UUID()
+    let fileName: String
+    let message: String
+}
+
 extension FocusedValues {
     var saveAction: (() -> Void)? {
         get { self[SaveActionKey.self] }
@@ -42,9 +65,33 @@ extension FocusedValues {
     
     var showTagRenamer: Binding<Bool>? {
             get { self[ShowTagRenamerKey.self] }
-            set { self[ShowTagRenamerKey.self] = newValue }
-        }
+        set { self[ShowTagRenamerKey.self] = newValue }
+    }
+    var undoTrackEdit: (() -> Void)? {
+        get { self[UndoTrackEditKey.self] }
+        set { self[UndoTrackEditKey.self] = newValue }
+    }
+    
+    var redoTrackEdit: (() -> Void)? {
+        get { self[RedoTrackEditKey.self] }
+        set { self[RedoTrackEditKey.self] = newValue }
+    }
+    
+    var canUndoTrackEdit: Bool? {
+        get { self[CanUndoTrackEditKey.self] }
+        set { self[CanUndoTrackEditKey.self] = newValue }
+    }
+    
+    var canRedoTrackEdit: Bool? {
+        get { self[CanRedoTrackEditKey.self] }
+        set { self[CanRedoTrackEditKey.self] = newValue }
+    }
+    
+
+    
 }
+
+
 struct ContentView: View {
     @State private var tracks: [TrackItem] = []
     @State private var selectedIDs: Set<TrackItem.ID> = []
@@ -80,6 +127,8 @@ struct ContentView: View {
     }
     
     var body: some View {
+        
+        
         NavigationSplitView {
             VStack(spacing: 0) {
                 dropBar
@@ -98,6 +147,24 @@ struct ContentView: View {
             
             
             .toolbar {
+                ToolbarItemGroup(placement: .automatic) {
+                    Button {
+                        undoTrackEdit()
+                    } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(!history.canUndo)
+                    .help("Undo last in-memory change (⌘Z)")
+                    
+                    Button {
+                        redoTrackEdit()
+                    } label: {
+                        Label("Redo", systemImage: "arrow.uturn.forward")
+                    }
+                    .disabled(!history.canRedo)
+                    .help("Redo change (⌘Y)")
+                }
+                
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button("Track Numbers", systemImage: "list.number") {
                         startTrackNumber = TrackRenumberer.defaultStartNumber(
@@ -108,25 +175,20 @@ struct ContentView: View {
                         showingRenumberSheet = true
                     }
                     .disabled(tracks.isEmpty)
-
+                    
+                    Button("Format Tags", systemImage: "text.badge.plus") {
+                        showingTagRenamer = true
+                    }
+                    .disabled(selectedTracks.isEmpty)
+                    
                     Button("Save Changes", systemImage: "square.and.arrow.down") {
                         performSave()
                     }
                     .disabled(isSaving || !tracks.contains(where: \.isDirty))
                     
-                    if isSaving {
-                        ProgressView(value: savedProgress)
-                            .padding(.horizontal)
-                    }
                 }
-                ToolbarItem {
-                    Button {
-                        showingTagRenamer = true
-                    } label: {
-                        Label("Format Tags", systemImage: "text.badge.plus")
-                    }
-                    .disabled(selectedTracks.isEmpty) // or tracks.isEmpty if operating on all loaded tracks
-                }
+                
+                
             }
             
             .alert("Save Failed", isPresented: Binding(
@@ -143,46 +205,90 @@ struct ContentView: View {
                     startNumber: $startTrackNumber,
                     useLeadingZeros: $useLeadingZeros
                 ) { start, leadingZeros in
-                    lastActionSummary = TrackRenumberer.apply(
-                        tracks: &tracks,
-                        selectedIDs: selectedIDs,
-                        sortedOrder: sortedTracks.map(\.id),
-                        startNumber: start,
-                        useLeadingZeros: leadingZeros
-                    )
+                    let currentSelection = selectedIDs
+                    let currentOrder = sortedTracks.map(\.id)
+                    var summary = ""
+                    
+                    recordTrackEdit(summary: "Renumber tracks") { workingTracks in
+                        summary = TrackRenumberer.apply(
+                            tracks: &workingTracks,
+                            selectedIDs: currentSelection,
+                            sortedOrder: currentOrder,
+                            startNumber: start,
+                            useLeadingZeros: leadingZeros
+                        )
+                    }
+                    
+                    if !summary.isEmpty {
+                        lastActionSummary = summary
+                    }
                 }
             }
             
             .sheet(isPresented: $showingTagRenamer) {
                 TagRenamerSheet(
-                    tracks: selectedTracks.isEmpty ? tracks : selectedTracks,
-                    patternStore: patternStore
-                ) { appliedSteps in
-                    // Apply `appliedSteps` to target tracks and write via ID3TagService
-                }
+                    tracks: selectedTracks,
+                    patternStore: patternStore,
+                    onApply: handleApplyTagFormatSteps
+                )
             }
             .focusedSceneValue(\.showTagRenamer, $showingTagRenamer)
             
+            
+            .onReceive(NotificationCenter.default.publisher(for: .openAudioFiles)) { notification in
+                guard let urls = notification.userInfo?["urls"] as? [URL], !urls.isEmpty else { return }
+                ingestBatch(urls: urls)
+            }
             
         } detail: {
             InspectorPane(
                 tracks: $tracks,
                 selectedIDs: selectedIDs,
-                lastActionSummary: $lastActionSummary
+                lastActionSummary: $lastActionSummary,
+                onRecordEdit: recordTrackEdit
             )
         }
         
         .focusedValue(\.saveAction, hasDirtyTracks ? { performSave() } : nil)
         .focusedValue(\.renumberAction, tracks.isEmpty ? nil : { showingRenumberSheet = true })
+        .focusedValue(\.undoTrackEdit, undoTrackEdit)
+        .focusedValue(\.redoTrackEdit, redoTrackEdit)
+        .focusedValue(\.canUndoTrackEdit, history.canUndo)
+        .focusedValue(\.canRedoTrackEdit, history.canRedo)
+        
         .frame(minWidth: 780, minHeight: 480)
         
         
     }
     
+    @ViewBuilder
+    private var saveProgressBanner: some View {
+        HStack(spacing: 10) {
+            Text("Saving changes…")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+
+            ProgressView(value: savedProgress)
+                .progressViewStyle(.linear)
+                .frame(maxWidth: 220)
+
+            Text("\(Int(savedProgress * 100))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
     
     private var dropBar: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Picker("Drop Mode", selection: $dropMode) {
                     ForEach(DropMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -190,17 +296,30 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                
-                Spacer()
-                
+                .fixedSize()
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    ProgressView(value: savedProgress)
+                        .progressViewStyle(.linear)
+                        .frame(width: 72)
+                    Text("\(Int(savedProgress * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .opacity(isSaving ? 1 : 0)
+                .accessibilityHidden(!isSaving)
+
                 Button("Clear") {
                     tracks.removeAll()
                     selectedIDs.removeAll()
                     lastActionSummary = "Cleared queue"
                 }
-                .disabled(tracks.isEmpty)
+                .disabled(tracks.isEmpty || isSaving)
             }
-            
+
             Text("\(tracks.count) files · \(lastActionSummary)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -211,8 +330,8 @@ struct ContentView: View {
     
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
-            TableColumn("Filename", value: \.fileName) { track in
-                Text(track.fileName)
+            TableColumn("Filename", value: \.sortFileName) { track in
+                Text(track.fileName ?? "")
                     .lineLimit(1)
                     .monospacedDigit()
             }
@@ -280,67 +399,79 @@ struct ContentView: View {
     }
     
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        for provider in providers {
-            guard provider.canLoadObject(ofClass: URL.self) else { continue }
+        let urlProviders = providers.filter { $0.canLoadObject(ofClass: URL.self) }
+        guard !urlProviders.isEmpty else { return false }
 
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var droppedURLs: [URL] = []
+
+        for provider in urlProviders {
+            group.enter()
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-
-                DispatchQueue.main.async {
-                    ingest(url: url)
+                if let url {
+                    lock.lock()
+                    droppedURLs.append(url)
+                    lock.unlock()
                 }
+                group.leave()
             }
         }
+
+        group.notify(queue: .main) {
+            ingestBatch(urls: droppedURLs)
+        }
+
         return true
     }
 
+    private func ingestBatch(urls: [URL]) {
+        var seenBatchURLs = Set<URL>()
+        var mp3URLs: [URL] = []
 
-    
-    private func ingest(url: URL) {
-        let collected = collectMP3URLs(from: url)
-        let fallbackTitle = { (fileURL: URL) in
-            fileURL.deletingPathExtension().lastPathComponent
+        for url in urls {
+            for candidate in collectMP3URLs(from: url) where seenBatchURLs.insert(candidate).inserted {
+                mp3URLs.append(candidate)
+            }
         }
 
-        let newItems: [TrackItem] = collected.map { fileURL in
+        let newItems: [TrackItem] = mp3URLs.map { fileURL in
+            let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
             let meta = tagService.readMetadata(from: fileURL)
-            let cleanTitle = (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle(fileURL)
-            let cleanArtist = (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist"
-            let cleanAlbum = (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album"
-            let cleanAlbumArtist = (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : ""
-            let cleanGenre = (meta.genre?.isEmpty == false) ? meta.genre! : ""
-            let cleanYear = (meta.year?.isEmpty == false) ? meta.year! : ""
-            let cleanComment = (meta.comment?.isEmpty == false) ? meta.comment! : ""
-            
-            
+
             return TrackItem(
                 url: fileURL,
-                title: cleanTitle,
-                artist: cleanArtist,
-                album: cleanAlbum,
-                albumArtist: cleanAlbumArtist,
-                genre: cleanGenre,
-                year: cleanYear,
+                title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
+                artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
+                album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
+                albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
+                genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
+                year: (meta.year?.isEmpty == false) ? meta.year! : "",
                 trackNumber: meta.trackNumber,
                 discNumber: meta.discNumber,
-                comment: cleanComment,
+                comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
                 trackTotal: meta.trackTotal,
                 discTotal: meta.discTotal,
-                artworkData: meta.artworkData
+                artworkData: meta.artworkData,
+                fileName: fileURL.lastPathComponent
             )
         }
 
         if dropMode == .replace {
-            tracks = newItems
+            recordTrackEdit(summary: "Replaced with \(newItems.count) MP3s") { currentTracks in
+                currentTracks = newItems
+            }
             selectedIDs = newItems.first.map { [$0.id] } ?? []
-            lastActionSummary = "Replaced with \(newItems.count) MP3s"
         } else {
             let existingURLs = Set(tracks.map(\.url))
             let uniqueAdditions = newItems.filter { !existingURLs.contains($0.url) }
-            tracks.append(contentsOf: uniqueAdditions)
-            lastActionSummary = "Added \(uniqueAdditions.count) MP3s"
+            recordTrackEdit(summary: "Added \(uniqueAdditions.count) MP3s") { currentTracks in
+                currentTracks.append(contentsOf: uniqueAdditions)
+            }
         }
     }
+    
+ 
     
     private func collectMP3URLs(from url: URL) -> [URL] {
         var isDir: ObjCBool = false
@@ -365,42 +496,155 @@ struct ContentView: View {
         return results.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
     
+    @State private var saveErrors: [TrackSaveError] = []
     
     private func performSave() {
         guard !isSaving else { return }
 
-        let dirtyCount = tracks.filter(\.isDirty).count
-        guard dirtyCount > 0 else { return }
+        let dirtyIndices = tracks.indices.filter { tracks[$0].isDirty }
+        let total = dirtyIndices.count
+        guard total > 0 else { return }
 
         isSaving = true
         savedProgress = 0
+        saveErrors.removeAll()
         saveErrorMessage = nil
 
-        var workingTracks = tracks
-        let service = tagService
-
         Task {
-            do {
-                let count = try service.saveChanges(tracks: &workingTracks) { completed, total in
-                    Task { @MainActor in
-                        savedProgress = total > 0 ? Double(completed) / Double(total) : 1.0
+            var completed = 0
+            var savedCount = 0
+
+            for index in dirtyIndices {
+                guard tracks.indices.contains(index) else { continue }
+                var currentTrack = tracks[index]
+        
+                do {
+                    let resolvedURL = try renameFileIfNeeded(for: currentTrack)
+                    if resolvedURL != currentTrack.url {
+                        tracks[index].url = resolvedURL
+                        currentTrack.url = resolvedURL
                     }
+                    
+                    
+                    let updatedTrack = try await tagService.saveSingleTrack(currentTrack)
+                    tracks[index].isDirty = updatedTrack.isDirty
+                    savedCount += 1
+                } catch {
+                    let nsError = error as NSError
+                    let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+                    print("Save/rename failed for \(currentTrack.url.path): \(error) | domain=\(nsError.domain) code=\(nsError.code) | underlying=\(underlying?.domain ?? "none"):\(underlying?.code ?? 0)"
+                            )
+                    saveErrors.append(
+                        TrackSaveError(
+                            fileName: currentTrack.url.lastPathComponent,
+                            message: "\(error.localizedDescription) (\(nsError.domain) \(nsError.code))"
+                        )
+                    )
                 }
-                await MainActor.run {
-                    tracks = workingTracks
-                    savedProgress = 1.0
-                    isSaving = false
-                    _ = count
-                }
+
+                completed += 1
+                savedProgress = Double(completed) / Double(total)
+                await Task.yield()
+            }
+
+            isSaving = false
+            saveErrorMessage = saveErrors.first?.message
+            lastActionSummary = saveErrors.isEmpty
+                ? "Saved \(savedCount) files"
+                : "Saved \(savedCount) of \(total) files (\(saveErrors.count) failed)"
+            history.resetAfterSave(
+                tracks: tracks,
+                selectedIDs: selectedIDs,
+                actionSummary: lastActionSummary
+            )
+        }
+    }
+
+    
+    private func renameFileIfNeeded(for track: TrackItem) throws -> URL {
+        let currentURL = track.url
+        let currentName = currentURL.lastPathComponent
+        let desiredName = track.fileName ?? ""
+
+        guard !desiredName.isEmpty, desiredName != currentName else {
+            return currentURL
+        }
+
+        let directory = currentURL.deletingLastPathComponent()
+        let targetURL = directory.appendingPathComponent(desiredName)
+        
+        // Case-only change on a case-insensitive volume: step through a temporary name
+        if currentURL.path.lowercased() == targetURL.path.lowercased() {
+            let tempURL = directory.appendingPathComponent(".\(UUID().uuidString).tmp")
+            try FileManager.default.moveItem(at: currentURL, to: tempURL)
+            do {
+                try FileManager.default.moveItem(at: tempURL, to: targetURL)
             } catch {
-                await MainActor.run {
-                    tracks = workingTracks
-                    isSaving = false
-                    saveErrorMessage = error.localizedDescription
-                }
+                try? FileManager.default.moveItem(at: tempURL, to: currentURL)
+                throw error
+            }
+            return targetURL
+        }
+
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: targetURL.path])
+        }
+
+        try FileManager.default.moveItem(at: currentURL, to: targetURL)
+        return targetURL
+    }
+    
+    
+    
+    @MainActor
+    private func syncSavedFlags(from sourceTracks: [TrackItem]) {
+        let dirtyByID = Dictionary(uniqueKeysWithValues: sourceTracks.map { ($0.id, $0.isDirty) })
+        for i in tracks.indices {
+            if let updatedDirty = dirtyByID[tracks[i].id] {
+                tracks[i].isDirty = updatedDirty
             }
         }
     }
+    
+    private func handleApplyTagFormatSteps(_ steps: [TagFormatStep]) {
+        recordTrackEdit(summary: "Formatted \(selectedIDs.count) tracks") { currentTracks in
+            TagRenamer.apply(
+                steps: steps,
+                tracks: &currentTracks,
+                selectedIDs: selectedIDs
+            )
+        }
+    }
+    
+    @State private var history = TrackHistory(maxSnapshots: 30)
+
+    private func recordTrackEdit(summary: String, mutate: (inout [TrackItem]) -> Void) {
+        history.recordEdit(
+            summary: summary,
+            currentTracks: &tracks,
+            selectedIDs: selectedIDs,
+            lastActionSummary: &lastActionSummary,
+            mutate: mutate
+        )
+    }
+
+    private func undoTrackEdit() {
+        history.undo(
+            tracks: &tracks,
+            selectedIDs: &selectedIDs,
+            lastActionSummary: &lastActionSummary
+        )
+    }
+
+    private func redoTrackEdit() {
+        history.redo(
+            tracks: &tracks,
+            selectedIDs: &selectedIDs,
+            lastActionSummary: &lastActionSummary
+        )
+    }
+    
+
 }
 
 

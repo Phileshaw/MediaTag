@@ -16,6 +16,7 @@ struct InspectorPane: View {
     @Binding var tracks: [TrackItem]
     let selectedIDs: Set<UUID>
     @Binding var lastActionSummary: String
+    let onRecordEdit: (String, (inout [TrackItem]) -> Void) -> Void
     
     @State private var titleDraft = ""
     @State private var artistDraft = ""
@@ -127,6 +128,9 @@ struct InspectorPane: View {
         .onChange(of: selectedIDs) { _, _ in
             reloadDrafts()
         }
+        .onChange(of: tracks) { _, _ in
+            reloadDrafts()
+        }
     }
 
     private enum ArtworkState {
@@ -214,60 +218,71 @@ struct InspectorPane: View {
     private func applyInspectorEdits() {
         guard !dirtyFields.isEmpty else { return }
 
+        let fieldsToApply = dirtyFields
         let parsedDisc = Int(discDraft.trimmingCharacters(in: .whitespaces))
+        let nextTitle = titleDraft
+        let nextArtist = artistDraft
+        let nextAlbum = albumDraft
+        let nextAlbumArtist = albumArtistDraft
+        let nextDisc = discDraft
+        let nextTrack = trackDraft
+        let nextGenre = genreDraft
+        let nextYear = yearDraft
+        let nextComment = commentDraft
 
-        for i in tracks.indices where selectedIDs.contains(tracks[i].id) {
-            var changed = false
+        onRecordEdit("Updated inspector fields for \(selectedIDs.count) selected tracks") { currentTracks in
+            for i in currentTracks.indices where selectedIDs.contains(currentTracks[i].id) {
+                var changed = false
 
-            if dirtyFields.contains(.title), titleDraft != "<varies>" {
-                tracks[i].title = titleDraft
-                changed = true
-            }
-            if dirtyFields.contains(.artist), artistDraft != "<varies>" {
-                tracks[i].artist = artistDraft
-                changed = true
-            }
-            if dirtyFields.contains(.album), albumDraft != "<varies>" {
-                tracks[i].album = albumDraft
-                changed = true
-            }
-            if dirtyFields.contains(.albumArtist), albumArtistDraft != "<varies>" {
-                let trimmed = albumArtistDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                tracks[i].albumArtist = trimmed.isEmpty ? nil : trimmed
-                changed = true
-            }
-            if dirtyFields.contains(.discNumber), discDraft != "<varies>" {
-                tracks[i].discNumber = parsedDisc.map { max(1, $0) }
-                changed = true
-            }
-            if dirtyFields.contains(.trackNumber), trackDraft != "<varies>" {
-                let trimmedTrack = trackDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                tracks[i].trackNumber = trimmedTrack.isEmpty ? nil : trimmedTrack
-                tracks[i].trackNumberWidth = nil
-                changed = true
-            }
-            if dirtyFields.contains(.genre), genreDraft != "<varies>" {
-                let trimmed = genreDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                tracks[i].genre = trimmed.isEmpty ? nil : trimmed
-                changed = true
-            }
-            if dirtyFields.contains(.year), yearDraft != "<varies>" {
-                let trimmed = yearDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                tracks[i].year = trimmed.isEmpty ? nil : trimmed
-                changed = true
-            }
-            if dirtyFields.contains(.comment), commentDraft != "<varies>" {
-                let trimmed = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                tracks[i].comment = trimmed.isEmpty ? nil : trimmed
-                changed = true
-            }
+                if fieldsToApply.contains(.title), nextTitle != "<varies>" {
+                    currentTracks[i].title = nextTitle
+                    changed = true
+                }
+                if fieldsToApply.contains(.artist), nextArtist != "<varies>" {
+                    currentTracks[i].artist = nextArtist
+                    changed = true
+                }
+                if fieldsToApply.contains(.album), nextAlbum != "<varies>" {
+                    currentTracks[i].album = nextAlbum
+                    changed = true
+                }
+                if fieldsToApply.contains(.albumArtist), nextAlbumArtist != "<varies>" {
+                    let trimmed = nextAlbumArtist.trimmingCharacters(in: .whitespacesAndNewlines)
+                    currentTracks[i].albumArtist = trimmed.isEmpty ? nil : trimmed
+                    changed = true
+                }
+                if fieldsToApply.contains(.discNumber), nextDisc != "<varies>" {
+                    currentTracks[i].discNumber = parsedDisc.map { max(1, $0) }
+                    changed = true
+                }
+                if fieldsToApply.contains(.trackNumber), nextTrack != "<varies>" {
+                    let trimmedTrack = nextTrack.trimmingCharacters(in: .whitespacesAndNewlines)
+                    currentTracks[i].trackNumber = trimmedTrack.isEmpty ? nil : trimmedTrack
+                    currentTracks[i].trackNumberWidth = nil
+                    changed = true
+                }
+                if fieldsToApply.contains(.genre), nextGenre != "<varies>" {
+                    let trimmed = nextGenre.trimmingCharacters(in: .whitespacesAndNewlines)
+                    currentTracks[i].genre = trimmed.isEmpty ? nil : trimmed
+                    changed = true
+                }
+                if fieldsToApply.contains(.year), nextYear != "<varies>" {
+                    let trimmed = nextYear.trimmingCharacters(in: .whitespacesAndNewlines)
+                    currentTracks[i].year = trimmed.isEmpty ? nil : trimmed
+                    changed = true
+                }
+                if fieldsToApply.contains(.comment), nextComment != "<varies>" {
+                    let trimmed = nextComment.trimmingCharacters(in: .whitespacesAndNewlines)
+                    currentTracks[i].comment = trimmed.isEmpty ? nil : trimmed
+                    changed = true
+                }
 
-            if changed {
-                tracks[i].isDirty = true
+                if changed {
+                    currentTracks[i].isDirty = true
+                }
             }
         }
 
         dirtyFields.removeAll()
-        lastActionSummary = "Updated inspector fields for \(selectedIDs.count) selected tracks"
     }
 }

@@ -11,14 +11,12 @@ struct TagRenamerSheet: View {
     let tracks: [TrackItem]
     @ObservedObject var patternStore: TagPatternStore
     let onApply: ([TagFormatStep]) -> Void
-
+    
     @Environment(\.dismiss) private var dismiss
-
-    @State private var steps: [TagFormatStep] = [
-        TagFormatStep(targetField: .title, pattern: "Chapter %track")
-    ]
-    @State private var activeStepID: UUID?
     @State private var presetName: String = ""
+
+    @State private var steps: [TagFormatStep]
+    @State private var activeStepID: TagFormatStep.ID?
 
     init(
         tracks: [TrackItem],
@@ -28,9 +26,14 @@ struct TagRenamerSheet: View {
         self.tracks = tracks
         self.patternStore = patternStore
         self.onApply = onApply
-        _activeStepID = State(initialValue: steps.first?.id)
-    }
 
+        let initialSteps = [
+            TagFormatStep(targetField: .title, pattern: "Chapter %track")
+        ]
+        _steps = State(initialValue: initialSteps)
+        _activeStepID = State(initialValue: initialSteps.first?.id)
+    }
+    
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -41,7 +44,7 @@ struct TagRenamerSheet: View {
                     .foregroundStyle(.secondary)
                     .font(.subheadline)
             }
-
+            
             // Saved / Recent multi-step patterns
             if !patternStore.history.isEmpty {
                 Picker("Recent Patterns", selection: Binding<UUID?>(
@@ -59,13 +62,13 @@ struct TagRenamerSheet: View {
                     }
                 }
             }
-
+            
             // Predefined token palette
             VStack(alignment: .leading, spacing: 6) {
                 Text("Insert Token")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-
+                
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(TagToken.predefined) { item in
@@ -78,7 +81,7 @@ struct TagRenamerSheet: View {
                     }
                 }
             }
-
+            
             // Multi-step rule rows
             VStack(spacing: 8) {
                 ForEach($steps) { $step in
@@ -90,21 +93,24 @@ struct TagRenamerSheet: View {
                         }
                         .labelsHidden()
                         .frame(width: 135)
-
+                        
                         Text("=")
                             .foregroundStyle(.secondary)
-
+                        
                         TextField("Pattern (e.g. Chapter %track)", text: $step.pattern)
                             .textFieldStyle(.roundedBorder)
                             .onTapGesture {
                                 activeStepID = step.id
                             }
-
+                        
                         if steps.count > 1 {
                             Button(role: .destructive) {
-                                steps.removeAll { $0.id == step.id }
-                                if activeStepID == step.id {
-                                    activeStepID = steps.first?.id
+                                let removedID = step.id
+                                if activeStepID == removedID {
+                                    activeStepID = steps.first(where: { $0.id != removedID })?.id
+                                }
+                                DispatchQueue.main.async {
+                                    steps.removeAll { $0.id == removedID }
                                 }
                             } label: {
                                 Image(systemName: "minus.circle")
@@ -113,7 +119,7 @@ struct TagRenamerSheet: View {
                         }
                     }
                 }
-
+                
                 HStack {
                     Button {
                         let newStep = TagFormatStep(targetField: .title, pattern: "")
@@ -123,23 +129,23 @@ struct TagRenamerSheet: View {
                         Label("Add Step", systemImage: "plus.circle")
                     }
                     .buttonStyle(.borderless)
-
+                    
                     Spacer()
-
+                    
                     TextField("Optional preset label", text: $presetName)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220)
                 }
             }
-
+            
             Divider()
-
+            
             // Live preview for first few tracks
             VStack(alignment: .leading, spacing: 6) {
                 Text("Preview")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-
+                
                 List(Array(tracks.prefix(6).enumerated()), id: \.element.id) { idx, track in
                     let preview = previewSummary(for: track, index: idx)
                     VStack(alignment: .leading, spacing: 2) {
@@ -152,12 +158,12 @@ struct TagRenamerSheet: View {
                 }
                 .frame(height: 140)
             }
-
+            
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-
+                
                 Button("Apply") {
                     patternStore.recordUsage(steps: steps, customName: presetName)
                     onApply(steps)
@@ -171,7 +177,7 @@ struct TagRenamerSheet: View {
         .padding(18)
         .frame(width: 620)
     }
-
+    
     private func insertToken(_ token: String) {
         let targetID = activeStepID ?? steps.first?.id
         guard let idx = steps.firstIndex(where: { $0.id == targetID }) else { return }
@@ -182,7 +188,7 @@ struct TagRenamerSheet: View {
         }
         activeStepID = steps[idx].id
     }
-
+    
     private func previewSummary(for track: TrackItem, index: Int) -> String {
         var vars = TagPatternEvaluator.previewValues(for: track, index: index)
         var changes: [String] = []
@@ -193,4 +199,91 @@ struct TagRenamerSheet: View {
         }
         return changes.isEmpty ? "No active steps" : changes.joined(separator: " | ")
     }
+}
+    
+enum TagRenamer {
+    static func apply(
+        steps: [TagFormatStep],
+        tracks: inout [TrackItem],
+        selectedIDs: Set<TrackItem.ID>
+    ) {
+        guard !steps.isEmpty, !selectedIDs.isEmpty else { return }
+
+        var matchIndex = 0
+        for index in tracks.indices where selectedIDs.contains(tracks[index].id) {
+            let original = tracks[index]
+            var updated = original
+
+            for step in steps {
+                updated = applyStep(step, to: updated, index: matchIndex)
+            }
+
+            if updated != original {
+                updated.isDirty = true
+                tracks[index] = updated
+            }
+            matchIndex += 1
+        }
+    }
+
+    private static func applyStep(
+        _ step: TagFormatStep,
+        to track: TrackItem,
+        index: Int
+    ) -> TrackItem {
+        var result = track
+        let values = TagPatternEvaluator.previewValues(for: result, index: index)
+        let resolved = TagPatternEvaluator.resolve(pattern: step.pattern, values: values)
+        setValue(resolved, for: step.targetField, on: &result)
+        return result
+    }
+
+    private static func setValue(
+        _ value: String,
+        for field: TagField, // or your step target property type
+        on track: inout TrackItem
+    ) {
+        let trimmed = value.isEmpty ? nil : value
+        switch field {
+        case .title:
+            track.title = trimmed
+        case .artist:
+            track.artist = trimmed
+        case .album:
+            track.album = trimmed
+        case .albumArtist:
+            track.albumArtist = trimmed
+        case .genre:
+            track.genre = trimmed
+        case .year:
+            track.year = trimmed
+        case .comment:
+            track.comment = trimmed
+        case .filename:
+            track.fileName = trimmed
+            track.fileName = getFileName(track)
+        default:
+            break
+        }
+    }
+    
+    
+    private static func getFileName(_ track: TrackItem) -> String {
+        let baseName = track.url.deletingPathExtension().lastPathComponent
+        let ext = track.url.pathExtension.isEmpty ? "mp3" : track.url.pathExtension
+        let sanitized = sanitizeFilename(track.fileName ?? baseName)
+        return "\(sanitized).\(ext)"
+    }
+    
+    private static func sanitizeFilename(_ name: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/:\\?*|\"<>")
+            .union(.controlCharacters)
+        let cleaned = name.unicodeScalars
+            .map { invalid.contains($0) ? "_" : Character($0) }
+        return String(cleaned)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    }
+    
+    
 }
