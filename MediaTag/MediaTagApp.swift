@@ -71,9 +71,29 @@ struct MediaTagApp: App {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(showTagRenamer == nil)
             }
+            
+            HelpCommands()
+
         }
+        
+        Window("MediaTag User Guide", id: "help-window") {
+            UserGuideView()
+        }
+        .defaultSize(width: 720, height: 560)
     }
     
+    private struct HelpCommands: Commands {
+        @Environment(\.openWindow) private var openWindow
+
+        var body: some Commands {
+            CommandGroup(replacing: .help) {
+                Button("MediaTag User Guide") {
+                    openWindow(id: "help-window")
+                }
+                .keyboardShortcut("?", modifiers: [.command, .shift])
+            }
+        }
+    }
     private func openFilesPanel() {
         let panel = NSOpenPanel()
         panel.title = "Open Audio Files"

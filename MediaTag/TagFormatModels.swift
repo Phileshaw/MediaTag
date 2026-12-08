@@ -18,9 +18,10 @@ enum TagField: String, CaseIterable, Identifiable, Codable {
     case track = "Track"
     case disc = "Disc"
     case comment = "Comment"
-    case filename = "File Name"
+    case filename = "FileName"
 
     var id: String { rawValue }
+    
     var tokenName: String {
         switch self {
         case .albumArtist: return "albumartist"
@@ -29,12 +30,60 @@ enum TagField: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum FunctionParamType: String, Codable, Hashable {
+    case int
+    case bool
+    case string
+}
+
+struct FunctionParamSpec: Codable, Hashable, Identifiable {
+    let id: String
+    let label: String
+    let type: FunctionParamType
+}
+
+struct FunctionSpec: Codable, Hashable {
+    let functionName: String
+    let allowedTargets: Set<TagField>
+    let parameters: [FunctionParamSpec]
+}
+
+enum TagTokenKind: Hashable {
+    case placeholder
+    case function(FunctionSpec)
+
+    var functionSpec: FunctionSpec? {
+        if case .function(let spec) = self { return spec }
+        return nil
+    }
+}
+
+
+
 struct TagToken: Identifiable, Hashable {
     let id = UUID()
-    let token: String      // e.g. "%title"
-    let label: String      // e.g. "Title"
-    let category: String   // e.g. "Tags", "Position", "File"
-    let sample: String     // Preview fallback
+    let token: String          // e.g. "%title" or "%renumber"
+    let label: String          // e.g. "Title" or "Renumber"
+    let category: String       // e.g. "Tags", "Position", "File", "Function"
+    let sample: String         // Preview fallback
+    let kind: TagTokenKind
+    let allowedTargets: Set<String>?
+
+    init(
+        token: String,
+        label: String,
+        category: String,
+        sample: String,
+        kind: TagTokenKind = .placeholder,
+        allowedTargets: Set<String>? = nil
+    ) {
+        self.token = token
+        self.label = label
+        self.category = category
+        self.sample = sample
+        self.kind = kind
+        self.allowedTargets = allowedTargets
+    }
 }
 
 extension TagToken {
@@ -48,7 +97,23 @@ extension TagToken {
         .init(token: "%track", label: "Track Number", category: "Position", sample: "1"),
         .init(token: "%disc", label: "Disc Number", category: "Position", sample: "1"),
         .init(token: "%comment", label: "Comment", category: "Tags", sample: "Note"),
-        .init(token: "%filename", label: "File Name", category: "File", sample: "01 - Intro")
+        .init(token: "%filename", label: "File Name", category: "File", sample: "01 - Intro"),
+        .init(
+            token: "%renumber",
+            label: "Renumber tracks",
+            category: "Function",
+            sample: "01",
+            kind: .function(
+                FunctionSpec(
+                    functionName: "renumber",
+                    allowedTargets: [.track],
+                    parameters: [
+                        .init(id: "startNumber", label: "Start", type: .int),
+                        .init(id: "leadingZeros", label: "Leading zeros", type: .bool)
+                    ]
+                )
+            )
+        )
     ]
 }
 
@@ -56,6 +121,10 @@ struct TagFormatStep: Identifiable, Codable, Equatable {
     var id = UUID()
     var targetField: TagField = .title
     var pattern: String = "Chapter %track"
+    var activeFunction: FunctionSpec? = nil
+    var functionIntParams: [String: Int] = [:]
+    var functionBoolParams: [String: Bool] = [:]
+    var functionStringParams: [String: String] = [:]
 }
 
 struct TagFormatPreset: Identifiable, Codable, Equatable {

@@ -175,17 +175,19 @@ struct ContentView: View {
                         showingRenumberSheet = true
                     }
                     .disabled(tracks.isEmpty)
+                    .help("Open the renumber tracks window")
                     
                     Button("Format Tags", systemImage: "text.badge.plus") {
                         showingTagRenamer = true
                     }
                     .disabled(selectedTracks.isEmpty)
+                    . help("Open the tag renamer for tag rename workflows")
                     
                     Button("Save Changes", systemImage: "square.and.arrow.down") {
                         performSave()
                     }
                     .disabled(isSaving || !tracks.contains(where: \.isDirty))
-                    
+                    .help("Save the tag changes to disk - this cannot be undone")
                 }
                 
                 
@@ -226,10 +228,12 @@ struct ContentView: View {
             }
             
             .sheet(isPresented: $showingTagRenamer) {
+                let currentOrder = sortedTracks.map(\.id)
                 TagRenamerSheet(
                     tracks: selectedTracks,
                     patternStore: patternStore,
-                    onApply: handleApplyTagFormatSteps
+                    onApply: handleApplyTagFormatSteps,
+                    sortedOrder: currentOrder
                 )
             }
             .focusedSceneValue(\.showTagRenamer, $showingTagRenamer)
@@ -286,18 +290,19 @@ struct ContentView: View {
         }
     }
     
+    private var isReplaceMode: Binding<Bool> {
+        Binding(
+            get: { dropMode == .replace },
+            set: { dropMode = $0 ? .replace : .additive }
+        )
+    }
+    
     private var dropBar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Picker("Drop Mode", selection: $dropMode) {
-                    ForEach(DropMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-
+                
+                DropModePillSwitch(mode: $dropMode)
+                
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
@@ -327,6 +332,65 @@ struct ContentView: View {
         }
         .padding(10)
     }
+    
+    private struct DropModePillSwitch: View {
+        @Binding var mode: DropMode
+
+        @Namespace private var pillNamespace
+
+        private func toggleMode() {
+            withAnimation(.snappy(duration: 0.2)) {
+                mode = (mode == .replace) ? .additive : .replace
+            }
+        }
+
+        var body: some View {
+            Button(action: toggleMode) {
+                HStack(spacing: 0) {
+                    modeSegment(.replace, activeFill: Color.gray)
+                    modeSegment(.additive, activeFill: Color.gray)
+                }
+                .padding(3)
+                .background(
+                    Capsule()
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(Color.primary.opacity(0.85), lineWidth: 1.5)
+                )
+                .clipShape(Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Drop Mode")
+            .accessibilityValue(mode.rawValue)
+            .accessibilityAction {
+                toggleMode()
+            }
+        }
+
+        private func modeSegment(_ target: DropMode, activeFill: Color) -> some View {
+            let isSelected = (mode == target)
+
+            return Text(target.rawValue)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isSelected ? Color.black : Color.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .frame(minWidth: 68)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(activeFill)
+                            .matchedGeometryEffect(id: "dropModeThumb", in: pillNamespace)
+                    }
+                }
+        }
+    }
+    
     
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
@@ -607,11 +671,13 @@ struct ContentView: View {
     }
     
     private func handleApplyTagFormatSteps(_ steps: [TagFormatStep]) {
+        let currentOrder = sortedTracks.map(\.id)
         recordTrackEdit(summary: "Formatted \(selectedIDs.count) tracks") { currentTracks in
             TagRenamer.apply(
                 steps: steps,
                 tracks: &currentTracks,
-                selectedIDs: selectedIDs
+                selectedIDs: selectedIDs,
+                sortedOrder: currentOrder
             )
         }
     }

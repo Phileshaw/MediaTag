@@ -43,6 +43,7 @@ struct TrackRenumberSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
+                .help("Applies track numbers to the files but does not save the changes to disk")
             }
         }
         .padding(20)

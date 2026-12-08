@@ -380,8 +380,16 @@ struct ID3TagService {
         setComment: ((ID3FrameWithLocalizedContent) -> Void)? = nil,
         setArtwork: (ID3PictureType, ID3FrameAttachedPicture) -> Void
     ) {
-        if let existing,
-           let artworkFrame = existing.frames[.attachedPicture(.frontCover)] as? ID3FrameAttachedPicture {
+        
+        if let artworkData = track.artworkData {
+            let artworkFrame = ID3FrameAttachedPicture(
+                picture: artworkData,
+                type: .frontCover,
+                format: .jpeg
+            )
+            setArtwork(.frontCover, artworkFrame)
+        } else if let existing,
+                  let artworkFrame = existing.frames[.attachedPicture(.frontCover)] as? ID3FrameAttachedPicture {
             setArtwork(.frontCover, artworkFrame)
         }
 

@@ -6,6 +6,8 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
+
 
 enum EditableTrackField: Hashable {
     case title, artist, album, discNumber, trackNumber, albumArtist, genre, year, comment
@@ -16,7 +18,13 @@ struct InspectorPane: View {
     @Binding var tracks: [TrackItem]
     let selectedIDs: Set<UUID>
     @Binding var lastActionSummary: String
+    
     let onRecordEdit: (String, (inout [TrackItem]) -> Void) -> Void
+    
+    private let jpegPasteboardType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+    
+    private let pngPasteboardType = NSPasteboard.PasteboardType(UTType.png.identifier)
+    
     
     @State private var titleDraft = ""
     @State private var artistDraft = ""
@@ -28,7 +36,11 @@ struct InspectorPane: View {
     @State private var genreDraft = ""
     @State private var yearDraft = ""
     @State private var commentDraft = ""
-
+    
+    @State private var isDropTargeted = false
+    
+    @State private var stagedArtworkData: Data?
+    @State private var stagedArtworkPreview: NSImage?
     
     @State private var dirtyFields: Set<EditableTrackField> = []
     
@@ -89,25 +101,83 @@ struct InspectorPane: View {
             Section("Artwork") {
                 HStack {
                     Spacer()
-                    switch artworkState {
-                    case .none:
-                        Text("No Artwork")
-                            .foregroundStyle(.secondary)
-                            .frame(height: 120)
-                    case .varies:
-                        Text("<varies>")
-                            .foregroundStyle(.secondary)
-                            .frame(height: 120)
-                    case .image(let nsImage):
-                        Image(nsImage: nsImage)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 120, height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    
+                    Group {
+                        if let image = displayedArtworkImage {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 120, height: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        } else if case .varies = artworkState {
+                            Text("<varies>")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 120, height: 120)
+                        } else {
+                            Text("No Artwork")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 120, height: 120)
+                        }
+                        
+                        
+                    }
+                    .contextMenu {
+                        Button("Copy Artwork") {
+                            copyArtworkToPasteboard()
+                        }
+                        .disabled(displayedArtworkImage == nil)
+                        
+                        Button("Paste Artwork") {
+                            pasteArtworkFromPasteboard()
+                        }
+                    }
+                    
+                    .onChange(of: selectedIDs) { _, _ in
+                        stagedArtworkData = nil
+                        stagedArtworkPreview = nil
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(isDropTargeted ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.25),
+                                style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: isDropTargeted ? [] : [4])
+                            )
+                    )
+                    // Images dragged directly from a browser/webpage or image view
+                    .dropDestination(for: NSImage.self) { images, _ in
+                        guard let image = images.first,
+                              let jpegData = ArtworkProcessor.prepareJPEGData(from: image) else {
+                            return false
+                        }
+                        handleArtworkPrepared(jpegData)
+                        return true
+                    } isTargeted: { targeted in
+                        isDropTargeted = targeted
+                    }
+                    // Image files dragged from Finder
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard let fileURL = urls.first(where: { isImageFileURL($0) }),
+                              let data = try? Data(contentsOf: fileURL),
+                              let jpegData = ArtworkProcessor.prepareJPEGData(from: data) else {
+                            return false
+                        }
+                        handleArtworkPrepared(jpegData)
+                        return true
                     }
                     Spacer()
                 }
                 
+                HStack {
+                    Spacer()
+                    Button("Choose Artwork...") {
+                        chooseArtworkFile()
+                    }
+                    Spacer()
+                }
             }
             
             Section {
@@ -117,7 +187,7 @@ struct InspectorPane: View {
                         applyInspectorEdits()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(selectedTracks.isEmpty || dirtyFields.isEmpty)
+                    .disabled(selectedTracks.isEmpty || (dirtyFields.isEmpty && stagedArtworkData == nil))
                 }
             }
         }
@@ -132,29 +202,29 @@ struct InspectorPane: View {
             reloadDrafts()
         }
     }
-
+    
     private enum ArtworkState {
         case none
         case varies
         case image(NSImage)
     }
-
+    
     private var artworkState: ArtworkState {
         let items = selectedTracks
         guard !items.isEmpty else { return .none }
-
+        
         // Adjust `\.artworkData` to match your TrackItem property (e.g., Data?)
         let dataList: [Data?] = items.map(\.artworkData)
         let first = dataList[0]
-
+        
         guard dataList.allSatisfy({ $0 == first }) else {
             return .varies
         }
-
+        
         guard let data = first, let nsImage = NSImage(data: data) else {
             return .none
         }
-
+        
         return .image(nsImage)
     }
     
@@ -171,7 +241,7 @@ struct InspectorPane: View {
             }
         )
     }
-
+    
     private func reloadDrafts() {
         let current = selectedTracks
         titleDraft = resolvedString(for: current) { $0.title ?? "" }
@@ -183,11 +253,9 @@ struct InspectorPane: View {
         genreDraft = resolvedString(for: current) { $0.genre ?? "" }
         yearDraft = resolvedString(for: current) { $0.year ?? "" }
         commentDraft = resolvedString(for: current) { $0.comment ?? "" }
-        
-        
         dirtyFields.removeAll()
     }
-
+    
     private func resolvedString(
         for tracks: [TrackItem],
         value: (TrackItem) -> String?
@@ -196,7 +264,7 @@ struct InspectorPane: View {
         guard let first = values.first else { return "" }
         return values.allSatisfy { $0 == first } ? first : "<varies>"
     }
-
+    
     private func resolvedIntString(
         for tracks: [TrackItem],
         keyPath: KeyPath<TrackItem, Int?>
@@ -206,7 +274,7 @@ struct InspectorPane: View {
         guard values.allSatisfy({ $0 == first }) else { return "<varies>" }
         return first.map(String.init) ?? ""
     }
-
+    
     
     private func resolvedFieldValue(_ values: [String?]) -> String {
         let normalized = values.map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -216,8 +284,10 @@ struct InspectorPane: View {
     
     
     private func applyInspectorEdits() {
-        guard !dirtyFields.isEmpty else { return }
-
+        guard !dirtyFields.isEmpty || stagedArtworkData != nil else { return }
+        let hasArtwork = stagedArtworkData != nil
+        let hasFieldEdits = !dirtyFields.isEmpty
+        
         let fieldsToApply = dirtyFields
         let parsedDisc = Int(discDraft.trimmingCharacters(in: .whitespaces))
         let nextTitle = titleDraft
@@ -229,11 +299,28 @@ struct InspectorPane: View {
         let nextGenre = genreDraft
         let nextYear = yearDraft
         let nextComment = commentDraft
-
-        onRecordEdit("Updated inspector fields for \(selectedIDs.count) selected tracks") { currentTracks in
+        
+        let targetLabel = "\(selectedIDs.count) selected tracks"
+        let summary: String
+        if hasArtwork && hasFieldEdits {
+            summary = "Apply Inspector Edits & Artwork to \(targetLabel)"
+        } else if hasArtwork {
+            summary = "Apply Album Artwork to \(targetLabel)"
+        } else {
+            summary = "Apply Inspector Edits to \(targetLabel)"
+        }
+        
+        let artworkToApply = stagedArtworkData
+        
+        onRecordEdit(summary) { currentTracks in
             for i in currentTracks.indices where selectedIDs.contains(currentTracks[i].id) {
                 var changed = false
-
+                if let artworkData = artworkToApply {
+                    if currentTracks[i].artworkData != artworkData {
+                        currentTracks[i].artworkData = artworkData
+                        changed = true
+                    }
+                }
                 if fieldsToApply.contains(.title), nextTitle != "<varies>" {
                     currentTracks[i].title = nextTitle
                     changed = true
@@ -276,13 +363,101 @@ struct InspectorPane: View {
                     currentTracks[i].comment = trimmed.isEmpty ? nil : trimmed
                     changed = true
                 }
-
+                
                 if changed {
                     currentTracks[i].isDirty = true
                 }
             }
         }
-
+        
         dirtyFields.removeAll()
+        stagedArtworkData = nil
+        stagedArtworkPreview = nil
+        
     }
+    
+    
+    private func isImageFileURL(_ url: URL) -> Bool {
+        guard url.isFileURL,
+              let type = UTType(filenameExtension: url.pathExtension) else {
+            return false
+        }
+        return type.conforms(to: .image)
+    }
+    
+    @MainActor
+    private func chooseArtworkFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        
+        guard panel.runModal() == .OK,
+              let url = panel.url,
+              let data = try? Data(contentsOf: url),
+              let jpegData = ArtworkProcessor.prepareJPEGData(from: data) else {
+            return
+        }
+        handleArtworkPrepared(jpegData)
+    }
+    
+    private func handleArtworkPrepared(_ jpegData: Data) {
+        guard let preview = NSImage(data: jpegData) else { return }
+        stagedArtworkData = jpegData
+        stagedArtworkPreview = preview
+    }
+    
+    private var displayedArtworkImage: NSImage? {
+        if let stagedArtworkPreview {
+            return stagedArtworkPreview
+        }
+        if case .image(let nsImage) = artworkState {
+            return nsImage
+        }
+        return nil
+    }
+    
+    
+    
+    @MainActor
+    private func copyArtworkToPasteboard() {
+        guard let image = displayedArtworkImage else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        
+        if let jpegData = stagedArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image) {
+            pb.setData(jpegData, forType: jpegPasteboardType)
+        }
+        pb.writeObjects([image])
+    }
+    
+    @MainActor
+    private func pasteArtworkFromPasteboard() {
+        let pb = NSPasteboard.general
+        
+        // 1. File URLs copied in Finder
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           let imageURL = urls.first(where: { isImageFileURL($0) }),
+           let data = try? Data(contentsOf: imageURL),
+           let jpegData = ArtworkProcessor.prepareJPEGData(from: data) {
+            handleArtworkPrepared(jpegData)
+            return
+        }
+        
+        // 2. Direct image / webpage image copied to clipboard
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let image = images.first,
+           let jpegData = ArtworkProcessor.prepareJPEGData(from: image) {
+            handleArtworkPrepared(jpegData)
+            return
+        }
+        
+        // 3. Raw JPEG/PNG data fallback
+        if let data = pb.data(forType: jpegPasteboardType) ?? pb.data(forType: pngPasteboardType),
+           let jpegData = ArtworkProcessor.prepareJPEGData(from: data) {
+            handleArtworkPrepared(jpegData)
+        }
+    }
+    
 }
