@@ -27,7 +27,8 @@ enum TagPatternEvaluator {
             "%track": track.trackNumber ?? "\(index + 1)",
             "%disc": track.discNumber.map(String.init) ?? "1",
             "%comment": track.comment ?? "",
-            "%filename": track.fileName ?? ""
+            "%filename": track.fileName ?? "",
+            "%renumber": track.trackNumber ?? "01"
         ]
     }
 }

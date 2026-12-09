@@ -68,7 +68,7 @@ struct TagToken: Identifiable, Hashable {
     let sample: String         // Preview fallback
     let kind: TagTokenKind
     let allowedTargets: Set<String>?
-
+    
     init(
         token: String,
         label: String,
@@ -83,6 +83,11 @@ struct TagToken: Identifiable, Hashable {
         self.sample = sample
         self.kind = kind
         self.allowedTargets = allowedTargets
+    }
+    
+    var isFunction: Bool {
+        if case .function = kind { return true }
+        return false
     }
 }
 
@@ -134,7 +139,26 @@ struct TagFormatPreset: Identifiable, Codable, Equatable {
     var lastUsed: Date = .now
 
     var summary: String {
-        steps.map { "%\($0.targetField.tokenName) = \($0.pattern)" }.joined(separator: "  •  ")
+        steps.map { step in
+            if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+                let paramsSummary = spec.parameters.map { param in
+                    switch param.type {
+                    case .int:
+                        let val = step.functionIntParams[param.id] ?? 1
+                        return "\(param.label): \(val)"
+                    case .bool:
+                        let val = step.functionBoolParams[param.id] ?? true
+                        return "\(param.label): \(val ? "On" : "Off")"
+                    case .string:
+                        let val = step.functionStringParams[param.id] ?? ""
+                        return "\(param.label): \"\(val)\""
+                    }
+                }.joined(separator: ", ")
+
+                return "%\(step.targetField.tokenName) = %\(spec.functionName)(\(paramsSummary))"
+            }
+            return "%\(step.targetField.tokenName) = \(step.pattern)"
+        }.joined(separator: "  •  ")
     }
 }
 
@@ -144,30 +168,67 @@ final class TagPatternStore: ObservableObject {
     }
 
     private let storageKey = "MediaTag.SavedTagFormatPatterns.v1"
-    private let maxHistory = 20
+    private let maxHistory = 12
 
     init() {
         load()
     }
 
     func recordUsage(steps: [TagFormatStep], customName: String? = nil) {
-        let cleanedSteps = steps.filter { !$0.pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let cleanedSteps = steps.filter { step in
+            if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+                return true
+            }
+            return !step.pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         guard !cleanedSteps.isEmpty else { return }
 
-        let signature = cleanedSteps.map { "\($0.targetField.rawValue):\($0.pattern)" }.joined(separator: "|")
+        let signature = cleanedSteps.map(stepSignature).joined(separator: "|")
         history.removeAll { existing in
-            existing.steps.map { "\($0.targetField.rawValue):\($0.pattern)" }.joined(separator: "|") == signature
+            existing.steps.map(stepSignature).joined(separator: "|") == signature
         }
 
-        let name = customName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            ? customName!
-            : cleanedSteps.map { "%\($0.targetField.tokenName) = \($0.pattern)" }.joined(separator: "; ")
+        let trimmedCustom = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = !trimmedCustom.isEmpty
+            ? trimmedCustom
+            : cleanedSteps.map(stepDisplaySummary).joined(separator: "; ")
 
         let entry = TagFormatPreset(name: name, steps: cleanedSteps, lastUsed: .now)
         history.insert(entry, at: 0)
         if history.count > maxHistory {
             history = Array(history.prefix(maxHistory))
         }
+    }
+
+    private func stepSignature(_ step: TagFormatStep) -> String {
+        if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+            let ints = step.functionIntParams.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+            let bools = step.functionBoolParams.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+            let strings = step.functionStringParams.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")
+            return "\(step.targetField.rawValue):fn(\(spec.functionName))[\(ints)|\(bools)|\(strings)]"
+        }
+        return "\(step.targetField.rawValue):pat(\(step.pattern))"
+    }
+
+    private func stepDisplaySummary(_ step: TagFormatStep) -> String {
+        if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+            let paramsSummary = spec.parameters.map { param in
+                switch param.type {
+                case .int:
+                    let val = step.functionIntParams[param.id] ?? 1
+                    return "\(param.label): \(val)"
+                case .bool:
+                    let val = step.functionBoolParams[param.id] ?? true
+                    return "\(param.label): \(val ? "On" : "Off")"
+                case .string:
+                    let val = step.functionStringParams[param.id] ?? ""
+                    return "\(param.label): \"\(val)\""
+                }
+            }.joined(separator: ", ")
+
+            return "%\(step.targetField.tokenName) = %\(spec.functionName)(\(paramsSummary))"
+        }
+        return "%\(step.targetField.tokenName) = \(step.pattern)"
     }
 
     private func load() {

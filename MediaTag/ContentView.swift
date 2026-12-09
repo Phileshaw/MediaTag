@@ -525,12 +525,15 @@ struct ContentView: View {
             recordTrackEdit(summary: "Replaced with \(newItems.count) MP3s") { currentTracks in
                 currentTracks = newItems
             }
-            selectedIDs = newItems.first.map { [$0.id] } ?? []
+            selectedIDs = Set(newItems.map(\.id))
         } else {
             let existingURLs = Set(tracks.map(\.url))
             let uniqueAdditions = newItems.filter { !existingURLs.contains($0.url) }
             recordTrackEdit(summary: "Added \(uniqueAdditions.count) MP3s") { currentTracks in
                 currentTracks.append(contentsOf: uniqueAdditions)
+            }
+            if !uniqueAdditions.isEmpty {
+                selectedIDs = Set(uniqueAdditions.map(\.id))
             }
         }
     }

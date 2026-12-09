@@ -53,7 +53,11 @@ struct TagRenamerSheet: View {
                     get: { nil },
                     set: { id in
                         guard let id, let match = patternStore.history.first(where: { $0.id == id }) else { return }
-                        steps = match.steps.map { TagFormatStep(targetField: $0.targetField, pattern: $0.pattern) }
+                        steps = match.steps.map { step in
+                            var copy = step
+                            copy.id = UUID()
+                            return copy
+                        }
                         activeStepID = steps.first?.id
                         presetName = match.name
                     }
@@ -75,13 +79,16 @@ struct TagRenamerSheet: View {
                 
                 LazyVGrid(columns: tokenColumns, alignment: .leading, spacing: 6) {
                     ForEach(TagToken.predefined) { item in
-                        Button("\(item.token)") {
-                            insertToken(item.token)
+                        Button {
+                            handleTokenSelection(item)
+                        } label: {
+                            Text(item.token)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help("\(item.label)")
+                        .tint(item.isFunction ? .accentColor : nil)
+                        .help(item.isFunction ? "\(item.label) — Function" : item.label)
                     }
                 }
             }
@@ -89,6 +96,7 @@ struct TagRenamerSheet: View {
             // Multi-step rule rows
             VStack(spacing: 8) {
                 ForEach($steps) { $step in
+          
                     HStack(spacing: 8) {
                         Picker("", selection: $step.targetField) {
                             ForEach(TagField.allCases) { field in
@@ -96,34 +104,35 @@ struct TagRenamerSheet: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(width: 135)
-                        .onChange(of: step.targetField) { _, newField in
-                            if let spec = step.activeFunction, !spec.allowedTargets.contains(newField) {
-                                step.activeFunction = nil
-                            }
-                        }
+                        .frame(width: 135, alignment: .leading)
 
                         Text("=")
                             .foregroundStyle(.secondary)
+                            .frame(width: 12)
 
                         if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
                             HStack(spacing: 10) {
-                                
                                 ForEach(spec.parameters) { param in
                                     parameterControl(for: param, step: $step)
                                 }
+
+                                Spacer(minLength: 4)
 
                                 Button("Pattern") {
                                     step.activeFunction = nil
                                 }
                                 .buttonStyle(.link)
                             }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                             .onTapGesture {
                                 activeStepID = step.id
                             }
                         } else {
-                            TextField("Pattern (e.g. Chapter %track)", text: $step.pattern)
+                            TextField("", text: $step.pattern)
                                 .textFieldStyle(.roundedBorder)
+                                .frame(maxWidth: .infinity)
                                 .onTapGesture {
                                     activeStepID = step.id
                                 }
@@ -142,8 +151,12 @@ struct TagRenamerSheet: View {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.borderless)
+                            .frame(width: 20)
+                        } else {
+                            Color.clear.frame(width: 20)
                         }
                     }
+                
                 }
             }
                 
@@ -209,17 +222,74 @@ struct TagRenamerSheet: View {
     }
     
 
-    private func insertToken(_ token: String) {
+
+    
+    private func handleTokenSelection(_ token: TagToken) {
         let targetID = activeStepID ?? steps.first?.id
         guard let idx = steps.firstIndex(where: { $0.id == targetID }) else { return }
-        if steps[idx].pattern.isEmpty || steps[idx].pattern.hasSuffix(" ") {
-            steps[idx].pattern += token
-        } else {
-            steps[idx].pattern += " \(token)"
+
+        switch token.kind {
+        case .placeholder:
+            insertTokenString(token.token, into: &steps[idx].pattern)
+
+        case .function(let spec):
+            if !spec.allowedTargets.contains(steps[idx].targetField),
+               let firstTarget = spec.allowedTargets.first {
+                steps[idx].targetField = firstTarget
+            }
+            steps[idx].pattern = ""
+            steps[idx].activeFunction = spec
+          
+            for param in spec.parameters {
+                switch param.type {
+                case .int:
+                    if steps[idx].functionIntParams[param.id] == nil {
+                        steps[idx].functionIntParams[param.id] = 1
+                    }
+                case .bool:
+                    if steps[idx].functionBoolParams[param.id] == nil {
+                        steps[idx].functionBoolParams[param.id] = true
+                    }
+                case .string:
+                    if steps[idx].functionStringParams[param.id] == nil {
+                        steps[idx].functionStringParams[param.id] = ""
+                    }
+                }
+            }
         }
+
         activeStepID = steps[idx].id
     }
     
+    
+    private func insertTokenString(_ token: String, into pattern: inout String) {
+        if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
+           let range = Range(textView.selectedRange(), in: pattern) {
+            let isAtEnd = range.upperBound == pattern.endIndex
+            let needsLeadingSpace = range.lowerBound != pattern.startIndex &&
+                !pattern[pattern.index(before: range.lowerBound)].isWhitespace &&
+                !token.hasPrefix(" ")
+            let needsTrailingSpace = !isAtEnd &&
+                !pattern[range.upperBound].isWhitespace &&
+                !token.hasSuffix(" ")
+
+            let insertion = (needsLeadingSpace ? " " : "") + token + (needsTrailingSpace ? " " : "")
+            pattern.replaceSubrange(range, with: insertion)
+
+            let utf16Offset = pattern.utf16.distance(from: pattern.startIndex, to: range.lowerBound) + insertion.utf16.count
+            DispatchQueue.main.async {
+                textView.setSelectedRange(NSRange(location: utf16Offset, length: 0))
+            }
+            return
+        }
+
+        // Fallback when field isn't focused or cursor is at the end
+        if pattern.isEmpty || pattern.hasSuffix(" ") {
+            pattern += token
+        } else {
+            pattern += " \(token)"
+        }
+    }
     private func previewSummary(for track: TrackItem, index: Int) -> String {
         var vars = TagPatternEvaluator.previewValues(for: track, index: index)
         var changes: [String] = []
@@ -292,54 +362,42 @@ enum TagRenamer {
         sortedOrder: [UUID]
     ) {
         guard !steps.isEmpty, !selectedIDs.isEmpty else { return }
-        
-        // 1. Capture originals and find any %track = renumber(start, pad) step
+
         let selectedIndices = tracks.indices.filter { selectedIDs.contains(tracks[$0].id) }
         guard !selectedIndices.isEmpty else { return }
-        
+
         let originals: [TrackItem.ID: TrackItem] = Dictionary(
             uniqueKeysWithValues: selectedIndices.map { (tracks[$0].id, tracks[$0]) }
         )
-        
-        let renumberStep = steps.first(where: { isTrackRenumberAssignment($0) })
-        
-        let renumberSpec = renumberStep.flatMap { extractRenumberSpec(from: $0) }
-        
-        
-        let remainingSteps = steps.filter { $0.id != renumberStep?.id }
-        
-        // 2. call renumberer with the appropriate values
-        let _ = TrackRenumberer.apply(
-            tracks: &tracks,
-            selectedIDs: selectedIDs,
-            sortedOrder: sortedOrder,
-            startNumber: renumberSpec?.start ?? 1,
-            useLeadingZeros: renumberSpec?.leadingZeros ?? false
-        )
-        // 3. Apply remaining tag & filename steps per selected track
-        for (matchIndex, trackIdx) in selectedIndices.enumerated() {
-            var updated = tracks[trackIdx]
-            for step in remainingSteps {
-                updated = applyStep(step, to: updated, index: matchIndex)
+
+        for step in steps {
+            if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+                if spec.functionName == "renumber" {
+                    let startNumber = step.functionIntParams["start"] ?? 1
+                    let useLeadingZeros = step.functionBoolParams["leadingZeros"] ?? false
+                    let _ = TrackRenumberer.apply(
+                        tracks: &tracks,
+                        selectedIDs: selectedIDs,
+                        sortedOrder: sortedOrder,
+                        startNumber: startNumber,
+                        useLeadingZeros: useLeadingZeros
+                    )
+                }
+            } else {
+                for (matchIndex, trackIdx) in selectedIndices.enumerated() {
+                    tracks[trackIdx] = applyStep(step, to: tracks[trackIdx], index: matchIndex)
+                }
             }
-            
-            if let original = originals[updated.id], updated != original {
-                updated.isDirty = true
-                tracks[trackIdx] = updated
+        }
+
+        for trackIdx in selectedIndices {
+            if let original = originals[tracks[trackIdx].id], tracks[trackIdx] != original {
+                tracks[trackIdx].isDirty = true
             }
         }
     }
     
     
-    private static func isTrackRenumberAssignment(_ step: TagFormatStep) -> Bool {
-        let target = step.targetField.tokenName
-        let pattern = step.pattern
-        return (target == "track") && pattern.lowercased().contains("renumber(")
-    }
-
-    private static func extractRenumberSpec(from step: TagFormatStep) -> RenumberSpec? {
-        RenumberSpec.parse(step.pattern)
-    }
     
     private static func applyStep(
         _ step: TagFormatStep,
