@@ -190,39 +190,209 @@ struct ID3TagService {
     }
 
     
+    /*
+    func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
+        let clock = ContinuousClock()
+        let totalStart = clock.now
+        var stepStart = totalStart
+
+        let targetURL = track.url
+        let runID = UUID().uuidString
+        let localCopyURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(runID)-in-\(targetURL.lastPathComponent)")
+        let stagedOutputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(runID)-out-\(targetURL.lastPathComponent)")
+
+        let didStartAccessing = targetURL.startAccessingSecurityScopedResource()
+        let deferSetupElapsed = stepStart.duration(to: clock.now)
+
+        var deferRunElapsed: Duration = .zero
+        defer {
+            let cleanupStart = clock.now
+            if didStartAccessing {
+                targetURL.stopAccessingSecurityScopedResource()
+            }
+            try? FileManager.default.removeItem(at: localCopyURL)
+            try? FileManager.default.removeItem(at: stagedOutputURL)
+            deferRunElapsed = cleanupStart.duration(to: clock.now)
+        }
+
+        // 1. Copy source file from external drive to local temp storage
+        stepStart = clock.now
+        try await Task.detached(priority: .userInitiated) {
+            try FileManager.default.copyItem(at: targetURL, to: localCopyURL)
+        }.value
+        let copyInElapsed = stepStart.duration(to: clock.now)
+
+        // 2. Read & write tags locally
+        stepStart = clock.now
+        let existingTag = try editor.read(from: localCopyURL.path)
+        let readElapsed = stepStart.duration(to: clock.now)
+
+        stepStart = clock.now
+        let tag = try buildUpdatedTag(from: existingTag, using: track)
+        try editor.write(tag: tag, to: localCopyURL.path, andSaveTo: stagedOutputURL.path)
+        let buildAndWriteTempElapsed = stepStart.duration(to: clock.now)
+
+        // 3. Copy modified file back to targetURL
+        stepStart = clock.now
+        try await Task.detached(priority: .userInitiated) {
+            let updatedData = try Data(contentsOf: stagedOutputURL)
+            let handle = try FileHandle(forWritingTo: targetURL)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: updatedData)
+        }.value
+        let copyBackElapsed = stepStart.duration(to: clock.now)
+
+        let totalElapsed = totalStart.duration(to: clock.now)
+        let fileSizeText = (try? targetURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            .map { "\($0 / 1024) KB" } ?? "size unknown"
+
+        print("""
+        [MediaTag Save Exp] \(targetURL.lastPathComponent) (\(fileSizeText))
+          defer setup:        \(deferSetupElapsed)
+          copy from ext:      \(copyInElapsed)
+          read existing tag:  \(readElapsed)
+          build + write temp: \(buildAndWriteTempElapsed)
+          copy back to ext:   \(copyBackElapsed)
+          defer cleanup:      \(deferRunElapsed)
+          TOTAL:              \(totalElapsed)
+        """)
+
+        var savedTrack = track
+        savedTrack.isDirty = false
+        return savedTrack
+    }
     
-    // In ID3TagService:
+    
     func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
         let targetURL = track.url
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(UUID().uuidString)-\(targetURL.lastPathComponent)")
 
-        let didStartAccessing = targetURL.startAccessingSecurityScopedResource()
         defer {
-            if didStartAccessing {
-                targetURL.stopAccessingSecurityScopedResource()
-            }
             try? FileManager.default.removeItem(at: tempURL)
         }
 
-        // Read and build tag on actor if buildUpdatedTag/editor are actor-isolated
         let existingTag = try editor.read(from: targetURL.path)
         let tag = try buildUpdatedTag(from: existingTag, using: track)
         try editor.write(tag: tag, to: targetURL.path, andSaveTo: tempURL.path)
 
         return try await Task.detached(priority: .userInitiated) {
-            
             let updatedData = try Data(contentsOf: tempURL)
             let handle = try FileHandle(forWritingTo: targetURL)
             defer { try? handle.close() }
             try handle.truncate(atOffset: 0)
             try handle.write(contentsOf: updatedData)
-            try handle.synchronize()
 
             var savedTrack = track
             savedTrack.isDirty = false
             return savedTrack
         }.value
+    }
+    */
+    
+    func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
+        let clock = ContinuousClock()
+        let totalStart = clock.now
+        var stepStart = totalStart
+
+        let targetURL = track.url
+        let runID = UUID().uuidString
+        let localCopyURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(runID)-in-\(targetURL.lastPathComponent)")
+        let stagedOutputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(runID)-out-\(targetURL.lastPathComponent)")
+        let destDir = targetURL.deletingLastPathComponent()
+        //let siblingTempURL = destDir
+            //.appendingPathComponent(".\(runID)-\(targetURL.lastPathComponent).tmp")
+
+        defer {
+            try? FileManager.default.removeItem(at: localCopyURL)
+            try? FileManager.default.removeItem(at: stagedOutputURL)
+            //try? FileManager.default.removeItem(at: siblingTempURL)
+        }
+
+        // 1. Stream source file to local temp directory
+        try await Task.detached(priority: .userInitiated) {
+            try await Task.detached(priority: .userInitiated) {
+                try Self.streamCopy(from: targetURL, to: localCopyURL)
+            }.value
+        }.value
+        let copyInElapsed = stepStart.duration(to: clock.now)
+        stepStart = clock.now
+
+        // 2. Read & write tags locally
+        let existingTag = try editor.read(from: localCopyURL.path)
+        let readElapsed = stepStart.duration(to: clock.now)
+        stepStart = clock.now
+
+        let tag = try buildUpdatedTag(from: existingTag, using: track)
+        try editor.write(tag: tag, to: localCopyURL.path, andSaveTo: stagedOutputURL.path)
+        let buildAndWriteTempElapsed = stepStart.duration(to: clock.now)
+        stepStart = clock.now
+
+       
+        // 3. Stream updated file back to targetURL
+        try await Task.detached(priority: .userInitiated) {
+            let reader = try FileHandle(forReadingFrom: stagedOutputURL)
+            defer { try? reader.close() }
+
+            let writer = try FileHandle(forWritingTo: targetURL)
+            defer { try? writer.close() }
+
+            try writer.truncate(atOffset: 0)
+
+            let chunkSize = 256 * 1024
+            while true {
+                let chunk = try reader.read(upToCount: chunkSize) ?? Data()
+                if chunk.isEmpty { break }
+                try writer.write(contentsOf: chunk)
+            }
+        }.value
+        let copyBackElapsed = stepStart.duration(to: clock.now)
+
+        let totalElapsed = totalStart.duration(to: clock.now)
+        let fileSizeText = (try? targetURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            .map { "\($0 / 1024) KB" } ?? "size unknown"
+
+        print("""
+        [MediaTag Save Stream+Replace] \(targetURL.lastPathComponent) (\(fileSizeText))
+          copy from ext:      \(copyInElapsed)
+          read existing tag:  \(readElapsed)
+          build + write temp: \(buildAndWriteTempElapsed)
+          stage + replace:    \(copyBackElapsed)
+          TOTAL:              \(totalElapsed)
+        """)
+
+        var savedTrack = track
+        savedTrack.isDirty = false
+        return savedTrack
+    }
+
+    nonisolated static func streamCopy(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        chunkSize: Int = 256 * 1024
+    ) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destinationURL.path) {
+            try fileManager.removeItem(at: destinationURL)
+        }
+        fileManager.createFile(atPath: destinationURL.path, contents: nil)
+
+        let reader = try FileHandle(forReadingFrom: sourceURL)
+        defer { try? reader.close() }
+
+        let writer = try FileHandle(forWritingTo: destinationURL)
+        defer { try? writer.close() }
+
+        while true {
+            let chunk = try reader.read(upToCount: chunkSize) ?? Data()
+            if chunk.isEmpty { break }
+            try writer.write(contentsOf: chunk)
+        }
     }
     
     

@@ -317,10 +317,15 @@ struct ContentView: View {
                 .opacity(isSaving ? 1 : 0)
                 .accessibilityHidden(!isSaving)
 
-                Button("Clear") {
-                    tracks.removeAll()
-                    selectedIDs.removeAll()
-                    lastActionSummary = "Cleared queue"
+                Button("Remove Selected") {
+                    removeSelectedTracks()
+                    lastActionSummary = "Removed selected files"
+                }
+                .disabled(selectedIDs.isEmpty || isSaving)
+                
+                Button("Remove All") {
+                    clearAllTracks()
+                    lastActionSummary = "Removed all files"
                 }
                 .disabled(tracks.isEmpty || isSaving)
             }
@@ -442,6 +447,21 @@ struct ContentView: View {
                     .lineLimit(1)
             }
             .width(min: 120, ideal: 180)
+            
+ 
+        }
+        .contextMenu(forSelectionType: TrackItem.ID.self) { clickedIDs in
+            if let firstID = clickedIDs.first, selectedIDs.contains(firstID) {
+                Button("Remove Selected", role: .destructive) {
+                    removeTracks(ids: selectedIDs, summaryPrefix: "Removed")
+                }
+            } else if !clickedIDs.isEmpty {
+                Button("Remove Item", role: .destructive) {
+                    removeTracks(ids: clickedIDs, summaryPrefix: "Removed")
+                }
+            }
+        } primaryAction: { clickedIDs in
+            // Optional double-click action if needed
         }
     }
     
@@ -538,7 +558,32 @@ struct ContentView: View {
         }
     }
     
- 
+    private func removeSelectedTracks() {
+        guard !selectedIDs.isEmpty else { return }
+        let idsToRemove = selectedIDs
+        let count = idsToRemove.count
+        recordTrackEdit(summary: "Removed \(count) MP3s") { currentTracks in
+            currentTracks.removeAll { idsToRemove.contains($0.id) }
+        }
+        selectedIDs.subtract(idsToRemove)
+    }
+
+    private func clearAllTracks() {
+        guard !tracks.isEmpty else { return }
+        recordTrackEdit(summary: "Cleared all MP3s") { currentTracks in
+            currentTracks.removeAll()
+        }
+        selectedIDs.removeAll()
+    }
+    
+    
+    private func removeTracks(ids: Set<TrackItem.ID>, summaryPrefix: String) {
+        guard !ids.isEmpty else { return }
+        recordTrackEdit(summary: "\(summaryPrefix) \(ids.count) MP3s") { currentTracks in
+            currentTracks.removeAll { ids.contains($0.id) }
+        }
+        selectedIDs.subtract(ids)
+    }
     
     private func collectMP3URLs(from url: URL) -> [URL] {
         var isDir: ObjCBool = false
@@ -577,30 +622,102 @@ struct ContentView: View {
         saveErrors.removeAll()
         saveErrorMessage = nil
 
+        // Collect candidate URLs (file URLs and their parent folders) for batch security scope
+        let candidateURLs: [URL] = {
+            var seen = Set<URL>()
+            var ordered: [URL] = []
+            for index in dirtyIndices {
+                let url = tracks[index].url
+                let parent = url.deletingLastPathComponent()
+                for candidate in [parent, url] where seen.insert(candidate).inserted {
+                    ordered.append(candidate)
+                }
+            }
+            return ordered
+        }()
+
+        let activeScopedURLs = candidateURLs.filter { $0.startAccessingSecurityScopedResource() }
+
+        
+        
+
+        
+        
+        
+        
+        
         Task {
+            defer {
+                for url in activeScopedURLs {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            
+            let clock = ContinuousClock()
+            let batchCopyStart = clock.now
+            var stagedInputs: [Int: URL] = [:]
+
+            defer {
+                for stagedURL in stagedInputs.values {
+                    try? FileManager.default.removeItem(at: stagedURL)
+                }
+            }
+
+            await withTaskGroup(of: (Int, URL?, Duration).self) { group in
+                for index in dirtyIndices {
+                    guard tracks.indices.contains(index) else { continue }
+                    let sourceURL = tracks[index].url
+                    let tempURL = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("\(UUID().uuidString)-in-\(sourceURL.lastPathComponent)")
+                
+                    group.addTask {
+                        let start = clock.now
+                        do {
+                            try ID3TagService.streamCopy(from: sourceURL, to: tempURL)
+                            return (index, tempURL, start.duration(to: clock.now))
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            print("Batch copy failed for \(sourceURL.path): \(error)")
+                            return (index, nil, start.duration(to: clock.now))
+                        }
+                    }
+                }
+
+                for await (index, tempURL, elapsed) in group {
+                    let name = tracks[index].url.lastPathComponent
+                    print("[Batch Copy In] \(name): \(elapsed)")
+                    if let tempURL {
+                        stagedInputs[index] = tempURL
+                    }
+                }
+            }
+
+            let totalBatchCopyElapsed = batchCopyStart.duration(to: clock.now)
+            print("[Batch Copy In] ALL \(stagedInputs.count)/\(total) files took: \(totalBatchCopyElapsed)")
+            
+            
             var completed = 0
             var savedCount = 0
 
             for index in dirtyIndices {
                 guard tracks.indices.contains(index) else { continue }
                 var currentTrack = tracks[index]
-        
+
                 do {
                     let resolvedURL = try renameFileIfNeeded(for: currentTrack)
                     if resolvedURL != currentTrack.url {
                         tracks[index].url = resolvedURL
                         currentTrack.url = resolvedURL
                     }
-                    
-                    
+
                     let updatedTrack = try await tagService.saveSingleTrack(currentTrack)
                     tracks[index].isDirty = updatedTrack.isDirty
                     savedCount += 1
                 } catch {
                     let nsError = error as NSError
                     let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
-                    print("Save/rename failed for \(currentTrack.url.path): \(error) | domain=\(nsError.domain) code=\(nsError.code) | underlying=\(underlying?.domain ?? "none"):\(underlying?.code ?? 0)"
-                            )
+                    print("Save/rename failed for \(currentTrack.url.path): \(error) | domain=\(nsError.domain) code=\(nsError.code) | underlying=\(underlying?.domain ?? "none"):\(underlying?.code ?? 0)")
                     saveErrors.append(
                         TrackSaveError(
                             fileName: currentTrack.url.lastPathComponent,
@@ -627,7 +744,7 @@ struct ContentView: View {
         }
     }
 
-    
+
     private func renameFileIfNeeded(for track: TrackItem) throws -> URL {
         let currentURL = track.url
         let currentName = currentURL.lastPathComponent

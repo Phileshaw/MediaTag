@@ -448,7 +448,7 @@ enum TagRenamer {
         return "\(sanitized).\(ext)"
     }
     
-    private static func sanitizeFilename(_ name: String) -> String {
+    static func sanitizeFilename(_ name: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?*|\"<>")
             .union(.controlCharacters)
         let cleaned = name.unicodeScalars

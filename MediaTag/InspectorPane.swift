@@ -48,6 +48,44 @@ struct InspectorPane: View {
         tracks.filter { selectedIDs.contains($0.id) }
     }
     
+    
+    private var suggestedArtworkName: String {
+        let trimmedAlbum = albumDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawName: String
+        if !trimmedAlbum.isEmpty {
+            rawName = "\(trimmedAlbum) artwork"
+        } else if let fallbackAlbum = selectedTracks.first?.album, !fallbackAlbum.isEmpty {
+            rawName = "\(fallbackAlbum) artwork"
+        } else {
+            rawName = "artwork"
+        }
+
+        let sanitized = TagRenamer.sanitizeFilename(rawName)
+        return sanitized.isEmpty ? "artwork" : sanitized
+    }
+
+    private var currentArtworkData: Data? {
+        if let staged = stagedArtworkData {
+            return staged
+        }
+        return selectedTracks.first?.artworkData
+    }
+    
+    struct InspectorRowStyle: LabeledContentStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                configuration.label
+                    .foregroundStyle(.secondary)
+                    .frame(width: 110, alignment: .leading)
+
+                configuration.content
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+    
     var body: some View {
         Form {
             Section("Selection") {
@@ -56,8 +94,8 @@ struct InspectorPane: View {
                         .monospacedDigit()
                 }
             }
-            
-            Section("Identity") {
+
+            Section("Details") {
                 LabeledContent("Title") {
                     TextField("", text: draftBinding($titleDraft, field: .title))
                 }
@@ -73,31 +111,52 @@ struct InspectorPane: View {
                     TextField("", text: draftBinding($albumArtistDraft, field: .albumArtist))
                 }
                 
-                LabeledContent("Disc Number") {
-                    TextField("", text: draftBinding($discDraft, field: .discNumber))
-                        .frame(width: 90)
-                        .monospacedDigit()
+                HStack{
+                    LabeledContent("Disc Number") {
+                        TextField("", text: draftBinding($discDraft, field: .discNumber))
+                            .frame(width: 90)
+                            .monospacedDigit()
+                    }
+                    
+                    LabeledContent("Track Number") {
+                        TextField("", text: draftBinding($trackDraft, field: .trackNumber))
+                            .frame(width: 90)
+                            .monospacedDigit()
+                    }
+                    LabeledContent("Year") {
+                        TextField("", text: draftBinding($yearDraft, field: .year))
+                            .frame(width: 90)
+                            .monospacedDigit()
+                    }
                 }
-                
-                LabeledContent("Track Number") {
-                    TextField("", text: draftBinding($trackDraft, field: .trackNumber))
-                        .frame(width: 90)
-                        .monospacedDigit()
-                }
-            }
-            
-            Section("Details") {
+
                 LabeledContent("Genre") {
                     TextField("", text: draftBinding($genreDraft, field: .genre))
                 }
-                LabeledContent("Year") {
-                    TextField("", text: draftBinding($yearDraft, field: .year))
+
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Comment")
+                        .foregroundStyle(.primary)
+                    TextEditor(text: draftBinding($commentDraft, field: .comment))
+                        .font(.body)
+                        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 72)
+                        .scrollContentBackground(.hidden)
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(nsColor: .textBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                        )
                 }
-                LabeledContent("Comment") {
-                    TextField("", text: draftBinding($commentDraft, field: .comment))
-                }
+                        
+                
             }
-            
+            .labeledContentStyle(InspectorRowStyle())
+
             Section("Artwork") {
                 HStack {
                     Spacer()
@@ -121,6 +180,7 @@ struct InspectorPane: View {
                         
                         
                     }
+                    
                     .contextMenu {
                         Button("Copy Artwork") {
                             copyArtworkToPasteboard()
@@ -130,6 +190,12 @@ struct InspectorPane: View {
                         Button("Paste Artwork") {
                             pasteArtworkFromPasteboard()
                         }
+                        
+                        Button("Save Artwork") {
+                            guard let data = currentArtworkData else { return }
+                            saveArtworkToDisk(data: data, suggestedName: suggestedArtworkName)
+                        }
+                        .disabled(displayedArtworkImage == nil)
                     }
                     
                     .onChange(of: selectedIDs) { _, _ in
@@ -179,7 +245,7 @@ struct InspectorPane: View {
                     Spacer()
                 }
             }
-            
+
             Section {
                 HStack {
                     Spacer()
@@ -192,6 +258,8 @@ struct InspectorPane: View {
             }
         }
         .formStyle(.grouped)
+   
+        
         .onAppear {
             reloadDrafts()
         }
@@ -418,7 +486,19 @@ struct InspectorPane: View {
         return nil
     }
     
-    
+    private func saveArtworkToDisk(data: Data, suggestedName: String = "artwork") {
+        let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        let ext = isPNG ? "png" : "jpg"
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(suggestedName).\(ext)"
+        panel.allowedContentTypes = [isPNG ? .png : .jpeg]
+        panel.canCreateDirectories = true
+
+        if panel.runModal() == .OK, let url = panel.url {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
     
     @MainActor
     private func copyArtworkToPasteboard() {
