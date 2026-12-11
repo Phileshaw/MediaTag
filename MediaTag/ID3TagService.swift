@@ -191,8 +191,8 @@ struct ID3TagService {
 
     
     func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
-        let clock = ContinuousClock()
-        let start = clock.now
+        //let clock = ContinuousClock()
+        //let start = clock.now
         let filePath = track.url.path
 
         let existingTag = try editor.read(from: filePath)
@@ -204,7 +204,7 @@ struct ID3TagService {
             try tagEditor.write(tag: tagToWrite, to: filePath)
         }.value
 
-        print("[MediaTag Save] \(track.url.lastPathComponent): \(start.duration(to: clock.now))")
+        //print("[MediaTag Save] \(track.url.lastPathComponent): \(start.duration(to: clock.now))")
 
         var savedTrack = track
         savedTrack.isDirty = false
