@@ -612,106 +612,33 @@ struct ContentView: View {
     
     private func performSave() {
         guard !isSaving else { return }
-
+        
         let dirtyIndices = tracks.indices.filter { tracks[$0].isDirty }
         let total = dirtyIndices.count
         guard total > 0 else { return }
-
+        
         isSaving = true
         savedProgress = 0
         saveErrors.removeAll()
         saveErrorMessage = nil
-
-        // Collect candidate URLs (file URLs and their parent folders) for batch security scope
-        let candidateURLs: [URL] = {
-            var seen = Set<URL>()
-            var ordered: [URL] = []
-            for index in dirtyIndices {
-                let url = tracks[index].url
-                let parent = url.deletingLastPathComponent()
-                for candidate in [parent, url] where seen.insert(candidate).inserted {
-                    ordered.append(candidate)
-                }
-            }
-            return ordered
-        }()
-
-        let activeScopedURLs = candidateURLs.filter { $0.startAccessingSecurityScopedResource() }
-
-        
-        
-
-        
-        
-        
-        
         
         Task {
-            defer {
-                for url in activeScopedURLs {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
-            
-            let clock = ContinuousClock()
-            let batchCopyStart = clock.now
-            var stagedInputs: [Int: URL] = [:]
-
-            defer {
-                for stagedURL in stagedInputs.values {
-                    try? FileManager.default.removeItem(at: stagedURL)
-                }
-            }
-
-            await withTaskGroup(of: (Int, URL?, Duration).self) { group in
-                for index in dirtyIndices {
-                    guard tracks.indices.contains(index) else { continue }
-                    let sourceURL = tracks[index].url
-                    let tempURL = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("\(UUID().uuidString)-in-\(sourceURL.lastPathComponent)")
-                
-                    group.addTask {
-                        let start = clock.now
-                        do {
-                            try ID3TagService.streamCopy(from: sourceURL, to: tempURL)
-                            return (index, tempURL, start.duration(to: clock.now))
-                        } catch {
-                            try? FileManager.default.removeItem(at: tempURL)
-                            print("Batch copy failed for \(sourceURL.path): \(error)")
-                            return (index, nil, start.duration(to: clock.now))
-                        }
-                    }
-                }
-
-                for await (index, tempURL, elapsed) in group {
-                    let name = tracks[index].url.lastPathComponent
-                    print("[Batch Copy In] \(name): \(elapsed)")
-                    if let tempURL {
-                        stagedInputs[index] = tempURL
-                    }
-                }
-            }
-
-            let totalBatchCopyElapsed = batchCopyStart.duration(to: clock.now)
-            print("[Batch Copy In] ALL \(stagedInputs.count)/\(total) files took: \(totalBatchCopyElapsed)")
-            
-            
             var completed = 0
             var savedCount = 0
-
+            
             for index in dirtyIndices {
                 guard tracks.indices.contains(index) else { continue }
                 var currentTrack = tracks[index]
-
+                
                 do {
                     let resolvedURL = try renameFileIfNeeded(for: currentTrack)
                     if resolvedURL != currentTrack.url {
                         tracks[index].url = resolvedURL
                         currentTrack.url = resolvedURL
                     }
-
+                    
                     let updatedTrack = try await tagService.saveSingleTrack(currentTrack)
+                    tracks[index].url = updatedTrack.url
                     tracks[index].isDirty = updatedTrack.isDirty
                     savedCount += 1
                 } catch {
@@ -725,17 +652,17 @@ struct ContentView: View {
                         )
                     )
                 }
-
+                
                 completed += 1
                 savedProgress = Double(completed) / Double(total)
                 await Task.yield()
             }
-
+            
             isSaving = false
             saveErrorMessage = saveErrors.first?.message
             lastActionSummary = saveErrors.isEmpty
-                ? "Saved \(savedCount) files"
-                : "Saved \(savedCount) of \(total) files (\(saveErrors.count) failed)"
+            ? "Saved \(savedCount) files"
+            : "Saved \(savedCount) of \(total) files (\(saveErrors.count) failed)"
             history.resetAfterSave(
                 tracks: tracks,
                 selectedIDs: selectedIDs,
@@ -743,17 +670,16 @@ struct ContentView: View {
             )
         }
     }
-
-
+    
     private func renameFileIfNeeded(for track: TrackItem) throws -> URL {
         let currentURL = track.url
         let currentName = currentURL.lastPathComponent
         let desiredName = track.fileName ?? ""
-
+        
         guard !desiredName.isEmpty, desiredName != currentName else {
             return currentURL
         }
-
+        
         let directory = currentURL.deletingLastPathComponent()
         let targetURL = directory.appendingPathComponent(desiredName)
         
@@ -769,11 +695,11 @@ struct ContentView: View {
             }
             return targetURL
         }
-
+        
         if FileManager.default.fileExists(atPath: targetURL.path) {
             throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: targetURL.path])
         }
-
+        
         try FileManager.default.moveItem(at: currentURL, to: targetURL)
         return targetURL
     }
@@ -803,7 +729,7 @@ struct ContentView: View {
     }
     
     @State private var history = TrackHistory(maxSnapshots: 30)
-
+    
     private func recordTrackEdit(summary: String, mutate: (inout [TrackItem]) -> Void) {
         history.recordEdit(
             summary: summary,
@@ -813,7 +739,7 @@ struct ContentView: View {
             mutate: mutate
         )
     }
-
+    
     private func undoTrackEdit() {
         history.undo(
             tracks: &tracks,

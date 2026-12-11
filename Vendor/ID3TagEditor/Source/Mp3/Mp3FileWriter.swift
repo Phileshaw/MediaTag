@@ -14,13 +14,18 @@ class Mp3FileWriter {
             throw ID3TagEditorError.invalidFileFormat
         }
 
-        // Create a temporary file for the new mp3
+        // Create a temporary file on the same volume/directory as the source MP3
+        // modiified from ID3TagService 11 Dec 2026
         let temporaryPath = {
             if toPath != fromPath {
                 return toPath
             }
 
-            return FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp3").path
+            let sourceURL = URL(fileURLWithPath: fromPath)
+            return sourceURL
+                .deletingLastPathComponent()
+                .appendingPathComponent(".\(UUID().uuidString)-\(sourceURL.lastPathComponent)")
+                .path
         }()
 
         defer {
