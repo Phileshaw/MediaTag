@@ -8,6 +8,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+
 extension Notification.Name {
     static let openAudioFiles = Notification.Name("MediaTag.openAudioFiles")
 }
@@ -15,6 +16,10 @@ extension Notification.Name {
 
 @main
 struct MediaTagApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    
+    @State private var urlStore = IncomingURLStore()
+    
     @FocusedValue(\.saveAction) private var saveAction
     @FocusedValue(\.renumberAction) private var renumberAction
     @FocusedValue(\.showTagRenamer) private var showTagRenamer
@@ -25,7 +30,7 @@ struct MediaTagApp: App {
     
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(urlStore: appDelegate.urlStore)
         }
         .commands {
             CommandGroup(replacing: .saveItem) {
@@ -82,6 +87,7 @@ struct MediaTagApp: App {
         .defaultSize(width: 720, height: 560)
     }
     
+    
     private struct HelpCommands: Commands {
         @Environment(\.openWindow) private var openWindow
 
@@ -94,6 +100,7 @@ struct MediaTagApp: App {
             }
         }
     }
+    
     private func openFilesPanel() {
         let panel = NSOpenPanel()
         panel.title = "Open Audio Files"

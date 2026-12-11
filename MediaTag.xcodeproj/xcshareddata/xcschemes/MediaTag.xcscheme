@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4AE7411630B9DA570077BDDC"
+               BlueprintIdentifier = "4A0F959730C0A06E005517EE"
                BuildableName = "MediaTag.app"
                BlueprintName = "MediaTag"
                ReferencedContainer = "container:MediaTag.xcodeproj">
@@ -45,7 +45,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "4AE7411630B9DA570077BDDC"
+            BlueprintIdentifier = "4A0F959730C0A06E005517EE"
             BuildableName = "MediaTag.app"
             BlueprintName = "MediaTag"
             ReferencedContainer = "container:MediaTag.xcodeproj">
@@ -62,7 +62,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "4AE7411630B9DA570077BDDC"
+            BlueprintIdentifier = "4A0F959730C0A06E005517EE"
             BuildableName = "MediaTag.app"
             BlueprintName = "MediaTag"
             ReferencedContainer = "container:MediaTag.xcodeproj">

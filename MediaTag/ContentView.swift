@@ -126,6 +126,13 @@ struct ContentView: View {
         tracks.contains { $0.isDirty }
     }
     
+    var urlStore: IncomingURLStore
+    
+    @State private var debugAlertTitle = ""
+    @State private var debugAlertMessage = ""
+    @State private var showDebugAlert = false
+    
+    
     var body: some View {
         
         
@@ -244,6 +251,26 @@ struct ContentView: View {
                 ingestBatch(urls: urls)
             }
             
+            .onChange(of: urlStore.pendingURLs) { _, newURLs in
+                guard !newURLs.isEmpty else { return }
+                let batch = newURLs
+                urlStore.pendingURLs.removeAll()
+                
+                debugAlertTitle = "ContentView .onChange (\(batch.count))"
+                debugAlertMessage = batch.map(\.path).joined(separator: "\n")
+                showDebugAlert = true
+                
+                ingestBatch(urls: batch)
+            }
+            //.alert(debugAlertTitle, isPresented: $showDebugAlert) {
+            //    Button("OK", role: .cancel) {}
+            //} message: {
+            //    Text(debugAlertMessage)
+            //}
+            .onAppear {
+                drainPendingURLs()
+            }
+            
         } detail: {
             InspectorPane(
                 tracks: $tracks,
@@ -252,6 +279,8 @@ struct ContentView: View {
                 onRecordEdit: recordTrackEdit
             )
         }
+        
+ 
         
         .focusedValue(\.saveAction, hasDirtyTracks ? { performSave() } : nil)
         .focusedValue(\.renumberAction, tracks.isEmpty ? nil : { showingRenumberSheet = true })
@@ -264,6 +293,15 @@ struct ContentView: View {
         
         
     }
+    
+    
+    private func drainPendingURLs() {
+        guard !urlStore.pendingURLs.isEmpty else { return }
+        let batch = urlStore.pendingURLs
+        urlStore.pendingURLs.removeAll()
+        ingestBatch(urls: batch)
+    }
+    
     
     @ViewBuilder
     private var saveProgressBanner: some View {
@@ -508,8 +546,9 @@ struct ContentView: View {
 
         return true
     }
+    
 
-    private func ingestBatch(urls: [URL]) {
+    func ingestBatch(urls: [URL]) {
         var seenBatchURLs = Set<URL>()
         var mp3URLs: [URL] = []
 
@@ -518,6 +557,7 @@ struct ContentView: View {
                 mp3URLs.append(candidate)
             }
         }
+
 
         let newItems: [TrackItem] = mp3URLs.map { fileURL in
             let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
@@ -761,7 +801,3 @@ struct ContentView: View {
 
 
 
-
-#Preview {
-    ContentView()
-}
