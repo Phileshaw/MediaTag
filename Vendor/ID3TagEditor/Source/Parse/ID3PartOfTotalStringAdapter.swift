@@ -7,6 +7,8 @@
 
 import Foundation
 
+// Modified From ID3TagEditor to support raw string 11 Dec 2026
+
 class ID3PartOfTotalStringAdapter: PartOfTotalStringAdapter {
     func adapt(partOfTotal: String) -> ID3FramePartOfTotal {
         let partOfTotalComponents = partOfTotal.components(separatedBy: "/")

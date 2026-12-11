@@ -24,7 +24,7 @@ class ID3TrackPositionFrameCreator: ID3FrameCreator {
         }
         return []
     }
-
+    // Modified From ID3TagEditor to support raw string 11 Dec 2026
     private func adapt(trackPosition: ID3FramePartOfTotal) -> String {
         if let rawValue = trackPosition.rawValue, !rawValue.isEmpty {
             return rawValue

@@ -25,6 +25,8 @@ public struct Genre: Equatable {
  A struct to represent a simplified version frames that contain a position (disc position, record position etc.).
  Used only as return type inside `ID3TagContentReader`.
  */
+// Modified From ID3TagEditor to support raw string 11 Dec 2026
+
 
 public struct PartOfTotal: Equatable {
     /// The position of the element in the total.
@@ -317,6 +319,8 @@ public class ID3TagContentReader {
      
       - returns: the track position as `PartOfTotal`, or null.
      */
+    
+    // Modified From ID3TagEditor to support raw string 11 Dec 2026
     public func trackPosition() -> PartOfTotal? {
         guard let trackPositionFrame = (id3Tag.frames[.trackPosition] as? ID3FramePartOfTotal) else {
             return nil
