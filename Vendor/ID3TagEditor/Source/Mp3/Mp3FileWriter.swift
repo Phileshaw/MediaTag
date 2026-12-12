@@ -14,6 +14,33 @@ class Mp3FileWriter {
             throw ID3TagEditorError.invalidFileFormat
         }
 
+        
+        // Added for MediaTag 12 Dec 2026
+        if toPath == fromPath,
+           let currentTag = currentId3TagData,
+           !currentTag.isEmpty,
+           newId3TagData.count <= currentTag.count,
+           let patchedTag = makeInPlacePatchedTag(
+               newTagData: newId3TagData,
+               targetTotalSize: currentTag.count
+           ) {
+            
+            //print("current size: \(currentTag.count)  new size:  \(newId3TagData.count)  patched size: \(patchedTag.count)")
+            
+            let updateHandle = try FileHandle(forUpdating: validPath)
+            defer {
+                if #available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *) {
+                    try? updateHandle.close()
+                } else {
+                    updateHandle.closeFile()
+                }
+            }
+
+            try updateHandle.seek(toOffset: 0)
+            try updateHandle.write(contentsOf: patchedTag)
+            return
+        }
+        
         // Create a temporary file on the same volume/directory as the source MP3
         // modiified from ID3TagService 11 Dec 2026
         let temporaryPath = {
@@ -131,5 +158,50 @@ class Mp3FileWriter {
             !isDirectory.boolValue {
             try FileManager.default.createDirectory(at: fileUrl, withIntermediateDirectories: true)
         }
+    }
+    
+    //Added for MediaTag 12 Dec 2026
+    private func makeInPlacePatchedTag(
+        newTagData: Data,
+        targetTotalSize: Int
+    ) -> Data? {
+        // Standard ID3v2 header is 10 bytes; synchsafe size is at bytes 6..<10
+        guard newTagData.count >= 10,
+              targetTotalSize >= 10,
+              newTagData.count <= targetTotalSize else {
+            return nil
+        }
+
+        // Reject if ID3v2 flags byte (index 5) has footer bit (0x10) or unsync/extended bits you aren't handling
+        let flags = newTagData[5]
+        guard (flags & 0x10) == 0 else {
+            return nil
+        }
+
+        let bodySize = UInt32(targetTotalSize - 10)
+        // Max 28-bit synchsafe integer is 0x0FFFFFFF (~268 MB)
+        guard bodySize <= 0x0FFF_FFFF else {
+            return nil
+        }
+
+        var patched = Data(newTagData)
+
+        // Encode 28-bit size into four 7-bit synchsafe bytes
+        let b0 = UInt8((bodySize >> 21) & 0x7F)
+        let b1 = UInt8((bodySize >> 14) & 0x7F)
+        let b2 = UInt8((bodySize >> 7) & 0x7F)
+        let b3 = UInt8(bodySize & 0x7F)
+
+        patched[6] = b0
+        patched[7] = b1
+        patched[8] = b2
+        patched[9] = b3
+
+        let paddingNeeded = targetTotalSize - patched.count
+        if paddingNeeded > 0 {
+            patched.append(Data(count: paddingNeeded))
+        }
+
+        return patched
     }
 }

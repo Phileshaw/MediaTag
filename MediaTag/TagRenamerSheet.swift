@@ -290,6 +290,7 @@ struct TagRenamerSheet: View {
             pattern += " \(token)"
         }
     }
+    
     private func previewSummary(for track: TrackItem, index: Int) -> String {
         var vars = TagPatternEvaluator.previewValues(for: track, index: index)
         var changes: [String] = []
@@ -300,6 +301,7 @@ struct TagRenamerSheet: View {
         }
         return changes.isEmpty ? "No active steps" : changes.joined(separator: " | ")
     }
+    
 }
     
 
@@ -382,6 +384,11 @@ enum TagRenamer {
                         startNumber: startNumber,
                         useLeadingZeros: useLeadingZeros
                     )
+ 
+                }else{
+                    for (matchIndex, trackIdx) in selectedIndices.enumerated() {
+                        tracks[trackIdx] = applyStep(step, to: tracks[trackIdx], index: matchIndex)
+                    }
                 }
             } else {
                 for (matchIndex, trackIdx) in selectedIndices.enumerated() {
@@ -405,12 +412,60 @@ enum TagRenamer {
         index: Int
     ) -> TrackItem {
         var result = track
-        let values = TagPatternEvaluator.previewValues(for: result, index: index)
-        let resolved = TagPatternEvaluator.resolve(pattern: step.pattern, values: values)
-        setValue(resolved, for: step.targetField, on: &result)
+        if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
+            switch spec.functionName {
+            case "trim":
+                let sourceText = currentValue(for: step.targetField, on: result)
+                let startPosition = step.functionIntParams["startPosition"] ?? 1
+                let length = step.functionIntParams["length"] ?? 0
+
+                let trimmedResult = trim1Based(sourceText, startPosition: startPosition, length: length)
+                setValue(trimmedResult, for: step.targetField, on: &result)
+            case "replace":
+                let sourceText = currentValue(for: step.targetField, on: result)
+                let replace = step.functionStringParams["replace"] ?? ""
+                let with = step.functionStringParams["with"] ?? ""
+
+                let replacedResult = replaceText(sourceText, replace: replace, with: with)
+                setValue(replacedResult, for: step.targetField, on: &result)
+            default:
+                break
+            }
+        } else {
+            let values = TagPatternEvaluator.previewValues(for: result, index: index)
+            let resolved = TagPatternEvaluator.resolve(pattern: step.pattern, values: values)
+            setValue(resolved, for: step.targetField, on: &result)
+        }
         return result
     }
 
+    private static func currentValue(
+        for field: TagField,
+        on track: TrackItem
+    ) -> String {
+        switch field {
+        case .title:
+            return track.title ?? ""
+        case .artist:
+            return track.artist ?? ""
+        case .album:
+            return track.album ?? ""
+        case .albumArtist:
+            return track.albumArtist ?? ""
+        case .genre:
+            return track.genre ?? ""
+        case .year:
+            return track.year ?? ""
+        case .comment:
+            return track.comment ?? ""
+        case .filename:
+            return track.fileName ?? ""
+        default:
+            return ""
+        }
+    }
+    
+    
     private static func setValue(
         _ value: String,
         for field: TagField, // or your step target property type
@@ -438,6 +493,34 @@ enum TagRenamer {
         default:
             break
         }
+    }
+    
+    private static func trim1Based(_ value: String, startPosition: Int, length: Int?) -> String {
+        guard startPosition >= 1, startPosition <= value.count else {
+            return value
+        }
+
+        let startIndex = value.index(value.startIndex, offsetBy: startPosition - 1)
+
+        guard let length, length > 0 else {
+            return String(value[startIndex...])
+        }
+
+        let remainingCount = value.distance(from: startIndex, to: value.endIndex)
+        let clampedCount = min(length, remainingCount)
+        let endIndex = value.index(startIndex, offsetBy: clampedCount)
+
+        return String(value[startIndex..<endIndex])
+    }
+    
+    
+    private static func replaceText(_ original: String, replace: String, with: String) -> String {
+        guard replace != ""  else {
+            return original
+        }
+
+        return original.replacing(replace, with: with)
+
     }
     
     
@@ -483,5 +566,28 @@ enum TagRenamer {
             let width = max(2, String(max(value, start + max(0, totalCount - 1))).count)
             return String(format: "%0\(width)d", value)
         }
+    }
+    
+    
+    func trimString(
+        _ value: String,
+        startIndex: Int,
+        length: Int?
+    ) -> String {
+        guard startIndex > 0, startIndex < value.count else {
+            return value
+        }
+        
+        let start = value.index(value.startIndex, offsetBy: startIndex - 1)
+
+        guard let length, length > 0 else {
+            return String(value[start...])
+        }
+
+        let maxLength = value.distance(from: start, to: value.endIndex)
+        let clampedLength = min(length, maxLength)
+        let end = value.index(start, offsetBy: clampedLength)
+
+        return String(value[start..<end])
     }
 }

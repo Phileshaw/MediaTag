@@ -8,6 +8,7 @@
 import Foundation
 
 enum TagPatternEvaluator {
+    
     static func resolve(pattern: String, values: [String: String]) -> String {
         var result = pattern
         for (token, replacement) in values {

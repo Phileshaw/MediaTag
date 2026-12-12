@@ -14,6 +14,7 @@ enum EditableTrackField: Hashable {
 }
 
 
+
 struct InspectorPane: View {
     @Binding var tracks: [TrackItem]
     let selectedIDs: Set<UUID>
@@ -48,6 +49,33 @@ struct InspectorPane: View {
         tracks.filter { selectedIDs.contains($0.id) }
     }
     
+    private struct InspectedTrackSnapshot: Equatable {
+        let id: TrackItem.ID
+        let title: String?
+        let artist: String?
+        let album: String?
+        let albumArtist: String?
+        let genre: String?
+        let year: String?
+        let comment: String?
+        let fileName: String?
+    }
+
+    private var inspectedSnapshot: [InspectedTrackSnapshot] {
+        selectedTracks.map { track in
+            InspectedTrackSnapshot(
+                id: track.id,
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                albumArtist: track.albumArtist,
+                genre: track.genre,
+                year: track.year,
+                comment: track.comment,
+                fileName: track.fileName
+            )
+        }
+    }
     
     private var suggestedArtworkName: String {
         let trimmedAlbum = albumDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,7 +294,8 @@ struct InspectorPane: View {
         .onChange(of: selectedIDs) { _, _ in
             reloadDrafts()
         }
-        .onChange(of: tracks) { _, _ in
+        .onChange(of: inspectedSnapshot) { oldValue, newValue in
+            guard oldValue != newValue else { return }
             reloadDrafts()
         }
     }

@@ -118,7 +118,40 @@ extension TagToken {
                     ]
                 )
             )
+        ),
+        .init(
+            token: "%trim",
+            label: "Trim text",
+            category: "Function",
+            sample: "Chapter 1",
+            kind: .function(
+                FunctionSpec(
+                    functionName: "trim",
+                    allowedTargets: [.title, .artist, .album, .albumArtist, .genre, .comment, .filename], // adjust to match your target enum cases
+                    parameters: [
+                        .init(id: "startPosition", label: "Start (1-based)", type: .int),
+                        .init(id: "length", label: "Length (0 = end)", type: .int)
+                    ]
+                )
+            )
+        ),
+        .init(
+            token: "%replace",
+            label: "Replace text",
+            category: "Function",
+            sample: "Chapter 1",
+            kind: .function(
+                FunctionSpec(
+                    functionName: "replace",
+                    allowedTargets: [.title, .artist, .album, .albumArtist, .genre, .comment, .filename], // adjust to match your target enum cases
+                    parameters: [
+                        .init(id: "replace", label: "Text to replace", type: .string),
+                        .init(id: "with", label: "New text", type: .string)
+                    ]
+                )
+            )
         )
+
     ]
 }
 
