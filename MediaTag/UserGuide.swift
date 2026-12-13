@@ -20,15 +20,16 @@ struct UserGuideView: View {
                     title: "Adding Files (Replace vs. Add)",
                     items: [
                         "Drag audio files or folders onto the table, or use the file picker to load tracks.",
-                        "Set the Replace / Add pill toggle before loading: Replace clears the current list first, while Add appends new files.",
-                        "Duplicate file paths are skipped automatically when adding."
+                        "Set the Replace / Add toggle before loading: Replace clears the current list first, while Add appends new files.",
+                        "Duplicate file paths are skipped automatically when adding.",
+                        "Clear selectd or all files to refine the list"
                     ]
                 )
                 
                 guideSection(
                     title: "Inspector Edits (Single & Batch)",
                     items: [
-                        "Select one or more tracks to view and edit metadata fields in the inspector.",
+                        "Select one or more tracks to view and edit metadata fields in the inspector panel to the right of the file list.",
                         "When multiple tracks are selected, fields with differing values display <varies> so untouched fields are not overwritten.",
                         "Click Apply to commit staged field and artwork edits into memory."
                     ]
@@ -37,7 +38,7 @@ struct UserGuideView: View {
                 guideSection(
                     title: "Tag Renamer & Multi-Step Workflows",
                     items: [
-                        "Automate tag updates, token-based filename formatting, and sequential track renumbering (with optional zero-padding) in a single pass. See belo for details on the tag rename function",
+                        "Automate tag updates, token-based filename formatting, and sequential track renumbering (with optional zero-padding) in a single pass. See below for details on the tag rename function",
                         "Combine multiple operations into multi-step workflows to clean up and renumber entire albums or audiobooks consistently.",
                         "Previously used workflows are saved automatically so you can recall and reuse them on future batches."
                     ]
@@ -58,7 +59,8 @@ struct UserGuideView: View {
                     title: "Artwork & Saving to Disk",
                     items: [
                         "Drag an image onto the artwork frame, choose an image file, or right-click to Copy or Paste artwork from another track, Finder, or a webpage.",
-                        "Staged artwork is normalized to JPEG (up to 500 px wide) and applied to selected tracks when you click Apply."
+                        "Staged artwork is normalized to JPEG (up to 500 px wide) and applied to selected tracks when you click Apply.",
+                        "Save artwork to a file for later use"
                         
                     ]
                 )

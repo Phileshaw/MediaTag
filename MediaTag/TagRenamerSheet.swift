@@ -36,6 +36,8 @@ struct TagRenamerSheet: View {
         _activeStepID = State(initialValue: initialSteps.first?.id)
     }
     
+    @FocusState private var focusedStepID: UUID?
+    
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -95,68 +97,103 @@ struct TagRenamerSheet: View {
             
             // Multi-step rule rows
             VStack(spacing: 8) {
-                ForEach($steps) { $step in
-          
-                    HStack(spacing: 8) {
-                        Picker("", selection: $step.targetField) {
-                            ForEach(TagField.allCases) { field in
-                                Text("%\(field.tokenName)").tag(field)
+                ForEach(steps.indices, id: \.self) { index in
+                    let stepID = steps[index].id
+                    let isSelected = activeStepID == stepID
+
+                    HStack(alignment: .top, spacing: 8) {
+                        Button {
+                            activeStepID = stepID
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isSelected ? "record.circle.fill" : "circle")
+                                Text("Step \(index + 1)")
+                                    .fontWeight(isSelected ? .semibold : .regular)
                             }
                         }
-                        .labelsHidden()
-                        .frame(width: 135, alignment: .leading)
+                        .buttonStyle(.plain)
 
-                        Text("=")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 12)
-
-                        if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
-                            HStack(spacing: 10) {
-                                ForEach(spec.parameters) { param in
-                                    parameterControl(for: param, step: $step)
+                        HStack(spacing: 8) {
+                            Picker("", selection: $steps[index].targetField) {
+                                ForEach(TagField.allCases) { field in
+                                    Text("%\(field.tokenName)").tag(field)
                                 }
-
-                                Spacer(minLength: 4)
-
-                                Button("Pattern") {
-                                    step.activeFunction = nil
-                                }
-                                .buttonStyle(.link)
                             }
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                activeStepID = step.id
+                            .labelsHidden()
+                            .frame(width: 135, alignment: .leading)
+                            .onChange(of: steps[index].targetField) { _, _ in
+                                activeStepID = stepID
                             }
-                        } else {
-                            TextField("", text: $step.pattern)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: .infinity)
-                                .onTapGesture {
-                                    activeStepID = step.id
-                                }
-                        }
+                            
+                            Text("=")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 12)
 
-                        if steps.count > 1 {
-                            Button(role: .destructive) {
-                                let removedID = step.id
-                                if activeStepID == removedID {
-                                    activeStepID = steps.first(where: { $0.id != removedID })?.id
+                            if let spec = steps[index].activeFunction,
+                               spec.allowedTargets.contains(steps[index].targetField) {
+                                HStack(spacing: 10) {
+                                    ForEach(spec.parameters) { param in
+                                        parameterControl(
+                                            for: param,
+                                            step: $steps[index],
+                                            activeStepID: $activeStepID,
+                                            focusedStepID: $focusedStepID
+                                        )
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Button("Pattern") {
+                                        steps[index].activeFunction = nil
+                                    }
+                                    .buttonStyle(.link)
                                 }
-                                DispatchQueue.main.async {
-                                    steps.removeAll { $0.id == removedID }
-                                }
-                            } label: {
-                                Image(systemName: "minus.circle")
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+
+                            } else {
+                                TextField("", text: $steps[index].pattern)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(maxWidth: .infinity)
+                                    .focused($focusedStepID, equals: stepID)
+                                    .onChange(of: focusedStepID) { _, newValue in
+                                        if let newValue {
+                                            activeStepID = newValue
+                                        }
+                                    }
                             }
-                            .buttonStyle(.borderless)
-                            .frame(width: 20)
-                        } else {
-                            Color.clear.frame(width: 20)
+
+                            if steps.count > 1 {
+                                Button(role: .destructive) {
+                                    let removedID = steps[index].id
+                                    let remainingAfterRemoval = steps.filter { $0.id != removedID }
+                                    let nextID = remainingAfterRemoval.last?.id
+
+                                    steps = remainingAfterRemoval
+
+                                    if activeStepID == removedID || activeStepID == nil {
+                                        activeStepID = nextID
+                                        DispatchQueue.main.async {
+                                            focusedStepID = nextID
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "minus.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .frame(width: 20)
+                            } else {
+                                Color.clear.frame(width: 20)
+                            }
                         }
                     }
-                
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
                 }
             }
                 
@@ -165,6 +202,7 @@ struct TagRenamerSheet: View {
                     let newStep = TagFormatStep(targetField: .title, pattern: "")
                     steps.append(newStep)
                     activeStepID = newStep.id
+                    focusedStepID = newStep.id
                 } label: {
                     Label("Add Step", systemImage: "plus.circle")
                 }
@@ -239,19 +277,30 @@ struct TagRenamerSheet: View {
             }
             steps[idx].pattern = ""
             steps[idx].activeFunction = spec
-          
+            steps[idx].functionIntParams = [:]
+            steps[idx].functionBoolParams = [:]
+            steps[idx].functionStringParams = [:]
+            
             for param in spec.parameters {
                 switch param.type {
                 case .int:
-                    if steps[idx].functionIntParams[param.id] == nil {
+                    if case .int(let defaultInt) = param.defaultValue {
+                        steps[idx].functionIntParams[param.id] = defaultInt
+                    } else {
                         steps[idx].functionIntParams[param.id] = 1
                     }
+                    
                 case .bool:
-                    if steps[idx].functionBoolParams[param.id] == nil {
+                    if case .bool(let defaultBool) = param.defaultValue {
+                        steps[idx].functionBoolParams[param.id] = defaultBool
+                    } else {
                         steps[idx].functionBoolParams[param.id] = true
                     }
+                    
                 case .string:
-                    if steps[idx].functionStringParams[param.id] == nil {
+                    if case .string(let defaultString) = param.defaultValue {
+                        steps[idx].functionStringParams[param.id] = defaultString
+                    } else {
                         steps[idx].functionStringParams[param.id] = ""
                     }
                 }
@@ -306,7 +355,14 @@ struct TagRenamerSheet: View {
     
 
 @ViewBuilder
-private func parameterControl(for param: FunctionParamSpec, step: Binding<TagFormatStep>) -> some View {
+private func parameterControl(
+    for param: FunctionParamSpec,
+    step: Binding<TagFormatStep>,
+    activeStepID: Binding<UUID?>,
+    focusedStepID: FocusState<UUID?>.Binding
+) -> some View {
+    let stepID = step.wrappedValue.id
+
     switch param.type {
     case .int:
         HStack(spacing: 4) {
@@ -318,6 +374,7 @@ private func parameterControl(for param: FunctionParamSpec, step: Binding<TagFor
             )
             .frame(width: 56)
             .textFieldStyle(.roundedBorder)
+            .focused(focusedStepID, equals: stepID)
         }
     case .bool:
         Toggle(
@@ -325,6 +382,9 @@ private func parameterControl(for param: FunctionParamSpec, step: Binding<TagFor
             isOn: bindingForBool(step: step, key: param.id, default: true)
         )
         .toggleStyle(.checkbox)
+        .onChange(of: step.wrappedValue.functionBoolParams[param.id]) { _, _ in
+            activeStepID.wrappedValue = stepID
+        }
     case .string:
         TextField(
             param.label,
@@ -332,6 +392,7 @@ private func parameterControl(for param: FunctionParamSpec, step: Binding<TagFor
         )
         .textFieldStyle(.roundedBorder)
         .frame(width: 120)
+        .focused(focusedStepID, equals: stepID)
     }
 }
 

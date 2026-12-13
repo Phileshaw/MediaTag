@@ -7,6 +7,7 @@
 
 import SwiftUI
 import UniformTypeIdentifiers
+import AppKit
 
 
 enum EditableTrackField: Hashable {
@@ -26,7 +27,7 @@ struct InspectorPane: View {
     
     private let pngPasteboardType = NSPasteboard.PasteboardType(UTType.png.identifier)
     
-    
+
     @State private var titleDraft = ""
     @State private var artistDraft = ""
     @State private var albumDraft = ""
@@ -125,52 +126,60 @@ struct InspectorPane: View {
 
             Section("Details") {
                 LabeledContent("Title") {
-                    TextField("", text: draftBinding($titleDraft, field: .title))
+                    SelectOnClickTextField(text: draftBinding($titleDraft, field: .title))
                 }
                 
                 LabeledContent("Artist") {
-                    TextField("", text: draftBinding($artistDraft, field: .artist))
+                    SelectOnClickTextField(text: draftBinding($artistDraft, field: .artist))
+                        
                 }
                 
                 LabeledContent("Album") {
-                    TextField("", text: draftBinding($albumDraft, field: .album))
+                    SelectOnClickTextField(text: draftBinding($albumDraft, field: .album))
+                       
                 }
                 LabeledContent("Album Artist") {
-                    TextField("", text: draftBinding($albumArtistDraft, field: .albumArtist))
+                    SelectOnClickTextField(text: draftBinding($albumArtistDraft, field: .albumArtist))
+                       
                 }
                 
                 HStack{
                     LabeledContent("Disc Number") {
-                        TextField("", text: draftBinding($discDraft, field: .discNumber))
+                        SelectOnClickTextField(text: draftBinding($discDraft, field: .discNumber))
+                           
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                     
                     LabeledContent("Track Number") {
-                        TextField("", text: draftBinding($trackDraft, field: .trackNumber))
+                        SelectOnClickTextField(text: draftBinding($trackDraft, field: .trackNumber))
+                            
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                     LabeledContent("Year") {
-                        TextField("", text: draftBinding($yearDraft, field: .year))
+                        SelectOnClickTextField(text: draftBinding($yearDraft, field: .year))
+                            
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                 }
 
                 LabeledContent("Genre") {
-                    TextField("", text: draftBinding($genreDraft, field: .genre))
+                    SelectOnClickTextField(text: draftBinding($genreDraft, field: .genre))
+                      
                 }
 
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Comment")
                         .foregroundStyle(.primary)
-                    TextEditor(text: draftBinding($commentDraft, field: .comment))
+                    SelectOnClickTextEditor(text: draftBinding($commentDraft, field: .comment))
                         .font(.body)
                         .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 72)
                         .scrollContentBackground(.hidden)
                         .padding(4)
+                        
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color(nsColor: .textBackgroundColor))
@@ -299,6 +308,8 @@ struct InspectorPane: View {
             reloadDrafts()
         }
     }
+    
+    
     
     private enum ArtworkState {
         case none

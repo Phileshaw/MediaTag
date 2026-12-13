@@ -36,10 +36,29 @@ enum FunctionParamType: String, Codable, Hashable {
     case string
 }
 
+enum FunctionParamDefaultValue: Codable, Hashable {
+    case string(String)
+    case int(Int)
+    case bool(Bool)
+}
+
 struct FunctionParamSpec: Codable, Hashable, Identifiable {
     let id: String
     let label: String
     let type: FunctionParamType
+    let defaultValue: FunctionParamDefaultValue?
+
+    init(
+        id: String,
+        label: String,
+        type: FunctionParamType,
+        defaultValue: FunctionParamDefaultValue? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.type = type
+        self.defaultValue = defaultValue
+    }
 }
 
 struct FunctionSpec: Codable, Hashable {
@@ -113,8 +132,8 @@ extension TagToken {
                     functionName: "renumber",
                     allowedTargets: [.track],
                     parameters: [
-                        .init(id: "startNumber", label: "Start", type: .int),
-                        .init(id: "leadingZeros", label: "Leading zeros", type: .bool)
+                        .init(id: "startNumber", label: "Start", type: .int, defaultValue:  .int(1)),
+                        .init(id: "leadingZeros", label: "Leading zeros", type: .bool, defaultValue: .bool(false))
                     ]
                 )
             )
@@ -129,8 +148,8 @@ extension TagToken {
                     functionName: "trim",
                     allowedTargets: [.title, .artist, .album, .albumArtist, .genre, .comment, .filename], // adjust to match your target enum cases
                     parameters: [
-                        .init(id: "startPosition", label: "Start (1-based)", type: .int),
-                        .init(id: "length", label: "Length (0 = end)", type: .int)
+                        .init(id: "startPosition", label: "Start (1-based)", type: .int, defaultValue: .int(1)),
+                        .init(id: "length", label: "Length (0 = end)", type: .int, defaultValue: .int(0))
                     ]
                 )
             )
@@ -163,6 +182,38 @@ struct TagFormatStep: Identifiable, Codable, Equatable {
     var functionIntParams: [String: Int] = [:]
     var functionBoolParams: [String: Bool] = [:]
     var functionStringParams: [String: String] = [:]
+
+
+    mutating func applyDefaults(from spec: FunctionSpec?) {
+        activeFunction = spec
+        functionIntParams = [:]
+        functionBoolParams = [:]
+        functionStringParams = [:]
+
+        guard let spec else { return }
+
+        for param in spec.parameters {
+            let resolved = param.defaultValue ?? fallbackDefault(for: param.type)
+            switch resolved {
+            case .int(let value):
+                functionIntParams[param.id] = value
+            case .bool(let value):
+                functionBoolParams[param.id] = value
+            case .string(let value):
+                functionStringParams[param.id] = value
+
+            }
+        }
+    }
+
+    private func fallbackDefault(for type: FunctionParamType) -> FunctionParamDefaultValue {
+        switch type {
+        case .int: return .int(0)
+        case .bool: return .bool(false)
+        case .string: return .string("")
+
+        }
+    }
 }
 
 struct TagFormatPreset: Identifiable, Codable, Equatable {
@@ -233,6 +284,10 @@ final class TagPatternStore: ObservableObject {
         }
     }
 
+    
+    
+    
+    
     private func stepSignature(_ step: TagFormatStep) -> String {
         if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
             let ints = step.functionIntParams.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ",")

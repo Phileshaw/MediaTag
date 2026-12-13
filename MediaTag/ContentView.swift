@@ -87,8 +87,6 @@ extension FocusedValues {
         set { self[CanRedoTrackEditKey.self] = newValue }
     }
     
-
-    
 }
 
 
@@ -155,25 +153,42 @@ struct ContentView: View {
             
             .toolbar {
                 ToolbarItemGroup(placement: .automatic) {
-                    Button {
-                        undoTrackEdit()
-                    } label: {
-                        Label("Undo", systemImage: "arrow.uturn.backward")
-                    }
-                    .disabled(!history.canUndo)
-                    .help("Undo last in-memory change (⌘Z)")
+                    toolbarButton(
+                            id: "open",
+                            title: "Open Files",
+                            systemImage: "folder.badge.plus",
+                            help: "Open audio files or folders (⌘O)",
+                            action: openFiles
+                        )
                     
-                    Button {
-                        redoTrackEdit()
-                    } label: {
-                        Label("Redo", systemImage: "arrow.uturn.forward")
-                    }
-                    .disabled(!history.canRedo)
-                    .help("Redo change (⌘Y)")
+                    toolbarButton(
+                            id: "undo",
+                            title: "Undo",
+                            systemImage: "arrow.uturn.backward",
+                            disabled: !history.canUndo,
+                            help: "Undo last operation change (⌘Z)",
+                            action: undoTrackEdit
+                        )
+
+                        toolbarButton(
+                            id: "redo",
+                            title: "Redo",
+                            systemImage: "arrow.uturn.forward",
+                            disabled: !history.canRedo,
+                            help: "Redo operation (⌘Y)",
+                            action: redoTrackEdit
+                        )
                 }
-                
+
+
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Track Numbers", systemImage: "list.number") {
+                    toolbarButton(
+                        id: "renumber",
+                        title: "Track Numbers",
+                        systemImage: "list.number",
+                        disabled: tracks.isEmpty,
+                        help: "Open the renumber tracks window"
+                    ) {
                         startTrackNumber = TrackRenumberer.defaultStartNumber(
                             tracks: tracks,
                             selectedIDs: selectedIDs,
@@ -181,25 +196,29 @@ struct ContentView: View {
                         )
                         showingRenumberSheet = true
                     }
-                    .disabled(tracks.isEmpty)
-                    .help("Open the renumber tracks window")
-                    
-                    Button("Format Tags", systemImage: "text.badge.plus") {
+
+                    toolbarButton(
+                        id: "format-tags",
+                        title: "Format Tags",
+                        systemImage: "text.badge.plus",
+                        disabled: selectedTracks.isEmpty,
+                        help: "Open the tag renamer for tag rename workflows"
+                    ) {
                         showingTagRenamer = true
                     }
-                    .disabled(selectedTracks.isEmpty)
-                    . help("Open the tag renamer for tag rename workflows")
-                    
-                    Button("Save Changes", systemImage: "square.and.arrow.down") {
-                        performSave()
-                    }
-                    .disabled(isSaving || !tracks.contains(where: \.isDirty))
-                    .help("Save the tag changes to disk - this cannot be undone")
+
+                    toolbarButton(
+                        id: "save",
+                        title: "Save Changes",
+                        systemImage: "square.and.arrow.down",
+                        prominent: true,
+                        disabled: isSaving || !tracks.contains(where: \.isDirty),
+                        help: "Save the tag changes to disk - this cannot be undone",
+                        action: performSave
+                    )
                 }
-                
-                
+
             }
-            
             .alert("Save Failed", isPresented: Binding(
                 get: { saveErrorMessage != nil },
                 set: { if !$0 { saveErrorMessage = nil } }
@@ -262,11 +281,7 @@ struct ContentView: View {
                 
                 ingestBatch(urls: batch)
             }
-            //.alert(debugAlertTitle, isPresented: $showDebugAlert) {
-            //    Button("OK", role: .cancel) {}
-            //} message: {
-            //    Text(debugAlertMessage)
-            //}
+
             .onAppear {
                 drainPendingURLs()
             }
@@ -292,6 +307,44 @@ struct ContentView: View {
         .frame(minWidth: 780, minHeight: 480)
         
         
+    }
+    
+    
+    @State private var hoveredToolbarItem: String?
+
+    private func toolbarButton(
+        id: String,
+        title: String,
+        systemImage: String,
+        prominent: Bool = false,
+        disabled: Bool = false,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredToolbarItem == id
+
+        return Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .imageScale(.large)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .font(.system(size: 18, weight: .medium))
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered && !disabled ? Color.primary.opacity(0.12) : .clear)
+                )
+        }
+        
+        .controlSize(.large)
+        .disabled(disabled)
+        .help(help)
+        .onHover { hovering in
+            if hovering {
+                hoveredToolbarItem = id
+            } else if hoveredToolbarItem == id {
+                hoveredToolbarItem = nil
+            }
+        }
     }
     
     
@@ -649,6 +702,13 @@ struct ContentView: View {
     }
     
     @State private var saveErrors: [TrackSaveError] = []
+    
+    
+    
+    private func openFiles(){
+        MediaTagApp.openFilesPanel()
+    }
+    
     
     private func performSave() {
         guard !isSaving else { return }

@@ -28,6 +28,24 @@ struct MediaTagApp: App {
     @FocusedValue(\.canUndoTrackEdit) private var canUndo
     @FocusedValue(\.canRedoTrackEdit) private var canRedo
     
+    
+    static func openFilesPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Audio Files"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.mp3, .audio, .folder]
+
+        guard panel.runModal() == .OK else { return }
+
+        NotificationCenter.default.post(
+            name: .openAudioFiles,
+            object: nil,
+            userInfo: ["urls": panel.urls]
+        )
+    }
+    
     var body: some Scene {
         WindowGroup {
             ContentView(urlStore: appDelegate.urlStore)
@@ -43,7 +61,7 @@ struct MediaTagApp: App {
             
             CommandGroup(after: .newItem) {
                 Button("Open Audio Files…") {
-                    openFilesPanel()
+                    MediaTagApp.openFilesPanel()
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
@@ -62,19 +80,18 @@ struct MediaTagApp: App {
                 .disabled(!(canRedo ?? false))
             }
             
-            CommandMenu("Tracks") {
+            CommandMenu("Tags") {
                 Button("Renumber Track Numbers...") {
                     renumberAction?()
                 }
                 .disabled(renumberAction == nil)
-            }
-            
-            CommandMenu("Tags") {
+   
                 Button("Format Tags with Pattern…") {
                     showTagRenamer?.wrappedValue = true
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(showTagRenamer == nil)
+                .help("Open the tag renamer for multiple edits to all selected files")
             }
             
             HelpCommands()
@@ -100,23 +117,7 @@ struct MediaTagApp: App {
             }
         }
     }
-    
-    private func openFilesPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "Open Audio Files"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true // set to false if you only want individual files
-        panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.mp3, .audio, .folder] // adjust to match what your importer accepts
-        
-        guard panel.runModal() == .OK else { return }
-        
-        NotificationCenter.default.post(
-            name: .openAudioFiles,
-            object: nil,
-            userInfo: ["urls": panel.urls]
-        )
-    }
 }
+
 
 
