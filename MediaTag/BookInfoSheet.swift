@@ -1,0 +1,367 @@
+//
+//  BookInfoSheet.swift
+//  MediaTag
+//
+//  Created by Phil on 14/12/2026.
+//
+
+import SwiftUI
+
+struct BookInfoSheet: View {
+    let initialAuthor: String
+    let initialAlbum: String
+    let onApply: (BookCandidate, BookFieldSelection) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var authorQuery: String
+    @State private var albumQuery: String
+    @State private var candidates: [BookCandidate] = []
+    @State private var selectedCandidateID: BookCandidate.ID?
+    @State private var fieldSelection = BookFieldSelection()
+    @State private var isSearching = false
+    @State private var isLoadingSynopsis = false
+    @State private var errorMessage: String?
+    @State private var editableGenre: String = ""
+    
+    private let service = OpenLibraryService()
+
+    init(
+        initialAuthor: String,
+        initialAlbum: String,
+        onApply: @escaping (BookCandidate, BookFieldSelection) -> Void
+    ) {
+        self.initialAuthor = initialAuthor
+        self.initialAlbum = initialAlbum
+        self.onApply = onApply
+        _authorQuery = State(initialValue: initialAuthor)
+        _albumQuery = State(initialValue: initialAlbum)
+    }
+
+    private var selectedCandidate: BookCandidate? {
+        candidates.first { $0.id == selectedCandidateID }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Divider()
+            searchBar
+            Divider()
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                Divider()
+            }
+
+            HSplitView {
+                resultsList
+                    .frame(minWidth: 280, idealWidth: 320)
+
+                detailAndApplyPane
+                    .frame(minWidth: 340, idealWidth: 400)
+            }
+
+            Divider()
+            footerBar
+        }
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 460, idealHeight: 540)
+        .onChange(of: selectedCandidateID) { _, newID in
+            guard let newID else {
+                editableGenre = ""
+                return
+            }
+            editableGenre = selectedCandidate?.genre ?? ""
+            Task { await loadWorkDetails(forCandidateID: newID) }
+        }
+    }
+
+    private var headerBar: some View {
+        HStack {
+            Text("Book Lookup (Open Library)")
+                .font(.headline)
+            Spacer()
+            Button("Close") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            LabeledContent("Author") {
+                TextField("Author", text: $authorQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await runSearch() } }
+            }
+            .frame(maxWidth: 240)
+
+            LabeledContent("Album / Title") {
+                TextField("Album or title", text: $albumQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await runSearch() } }
+            }
+
+            Button {
+                Task { await runSearch() }
+            } label: {
+                if isSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Text("Search")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isSearching || (authorQuery.trimmingCharacters(in: .whitespaces).isEmpty && albumQuery.trimmingCharacters(in: .whitespaces).isEmpty))
+        }
+        .padding(12)
+    }
+
+    private var resultsList: some View {
+        List(candidates, selection: $selectedCandidateID) { item in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if !item.authorName.isEmpty {
+                        Text(item.authorName)
+                    }
+                    if let year = item.firstPublishYear {
+                        Text("(\(String(year)))")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            .padding(.vertical, 3)
+            .tag(item.id)
+        }
+        .overlay {
+            if candidates.isEmpty && !isSearching {
+                ContentUnavailableView(
+                    "No Matches",
+                    systemImage: "book.closed",
+                    description: Text("Enter an author or album title and click Search.")
+                )
+            }
+        }
+    }
+
+    private var detailAndApplyPane: some View {
+        Group {
+            if let candidate = selectedCandidate {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 12) {
+                            AsyncImage(url: candidate.coverURL) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                case .failure:
+                                    Image(systemName: "book")
+                                        .font(.largeTitle)
+                                        .foregroundStyle(.secondary)
+                                case .empty:
+                                    ProgressView()
+                                @unknown default:
+                                    EmptyView()
+                                }
+                            }
+                            .frame(width: 72, height: 104)
+                            .background(Color.secondary.opacity(0.1))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(candidate.title)
+                                    .font(.title3.bold())
+                                Text(candidate.authorName.isEmpty ? "Unknown Author" : candidate.authorName)
+                                    .foregroundStyle(.secondary)
+                                if let year = candidate.firstPublishYear {
+                                    Text("First published: \(String(year))")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        Text("Fields to Apply")
+                            .font(.subheadline.weight(.semibold))
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle("Author: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAuthor)
+                                .disabled(candidate.authorName.isEmpty)
+
+                            Toggle("Album Artist: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAlbumArtist)
+                                .disabled(candidate.authorName.isEmpty)
+
+                            Toggle("Album: \(candidate.title)", isOn: $fieldSelection.applyAlbum)
+
+                            Toggle(
+                                "Year: \(candidate.firstPublishYear.map(String.init) ?? "—")",
+                                isOn: $fieldSelection.applyYear
+                            )
+                            .disabled(candidate.firstPublishYear == nil)
+
+                            HStack(spacing: 8) {
+                                Toggle("Genre:", isOn: $fieldSelection.applyGenre)
+                                    .disabled(editableGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                TextField("Enter or choose subject", text: $editableGenre)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onChange(of: editableGenre) { _, newValue in
+                                        let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        if hasText {
+                                            fieldSelection.applyGenre = true
+                                        } else {
+                                            fieldSelection.applyGenre = false
+                                        }
+                                    }
+
+                                if !candidate.subjects.isEmpty {
+                                    Menu {
+                                        ForEach(candidate.subjects, id: \.self) { subject in
+                                            Button(subject) {
+                                                editableGenre = subject
+                                                fieldSelection.applyGenre = true
+                                            }
+                                        }
+                                    } label: {
+                                        Label("Subjects", systemImage: "list.bullet")
+                                            .labelStyle(.iconOnly)
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .fixedSize()
+                                    .help("Choose from Open Library subjects")
+                                }
+                            }
+
+                            Toggle("Comments (Synopsis)", isOn: $fieldSelection.applyComments)
+                                .disabled((candidate.synopsis ?? "").isEmpty)
+                        }
+                        .toggleStyle(.checkbox)
+
+                        Divider()
+
+                        HStack {
+                            Text("Synopsis")
+                                .font(.subheadline.weight(.semibold))
+                            if isLoadingSynopsis {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                        }
+
+                        Text(candidate.synopsis ?? (isLoadingSynopsis ? "Loading synopsis..." : "No synopsis available for this work."))
+                            .font(.callout)
+                            .foregroundStyle(candidate.synopsis == nil ? .secondary : .primary)
+                            .textSelection(.enabled)
+                    }
+                    .padding(16)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Select a Match",
+                    systemImage: "doc.text.magnifyingglass",
+                    description: Text("Choose a result on the left to inspect its details and choose which tags to apply.")
+                )
+            }
+        }
+    }
+    private var footerBar: some View {
+        HStack {
+            Spacer()
+            Button("Apply to Selected Tracks") {
+                guard var candidate = selectedCandidate else { return }
+                let trimmedGenre = editableGenre.trimmingCharacters(in: .whitespacesAndNewlines)
+                candidate.genre = trimmedGenre.isEmpty ? nil : trimmedGenre
+                onApply(candidate, fieldSelection)
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(selectedCandidate == nil)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func runSearch() async {
+        errorMessage = nil
+        isSearching = true
+        defer { isSearching = false }
+
+        do {
+            let results = try await service.searchBooks(title: albumQuery, author: authorQuery)
+            candidates = results
+            selectedCandidateID = results.first?.id
+        } catch {
+            errorMessage = error.localizedDescription
+            candidates = []
+            selectedCandidateID = nil
+        }
+    }
+
+    private func loadSynopsis(forCandidateID id: BookCandidate.ID) async {
+        guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
+        if candidates[index].synopsis != nil { return }
+
+        let workKey = candidates[index].workKey
+        isLoadingSynopsis = true
+        defer { isLoadingSynopsis = false }
+
+        do {
+            let text = try await service.fetchSynopsis(forWorkKey: workKey)
+            if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
+                candidates[currentIndex].synopsis = text
+                if text == nil || text?.isEmpty == true {
+                    fieldSelection.applyComments = false
+                }
+            }
+        } catch {
+            // Leave synopsis nil on failure without breaking selection
+        }
+    }
+    
+    private func loadWorkDetails(forCandidateID id: BookCandidate.ID) async {
+        guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
+        if candidates[index].synopsis != nil && !candidates[index].subjects.isEmpty { return }
+
+        let workKey = candidates[index].workKey
+        isLoadingSynopsis = true
+        defer { isLoadingSynopsis = false }
+
+        do {
+            let details = try await service.fetchWorkDetails(forWorkKey: workKey)
+            if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
+                candidates[currentIndex].synopsis = details.synopsis
+                candidates[currentIndex].subjects = details.subjects
+
+                let best = OpenLibraryService.bestGenre(from: details.subjects)
+                if candidates[currentIndex].genre == nil {
+                    candidates[currentIndex].genre = best
+                }
+                if selectedCandidateID == id, editableGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    editableGenre = candidates[currentIndex].genre ?? ""
+                }
+                if (details.synopsis ?? "").isEmpty {
+                    fieldSelection.applyComments = false
+                }
+            }
+        } catch {
+            // Leave existing fields intact on failure
+        }
+    }
+}

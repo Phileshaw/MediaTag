@@ -474,6 +474,8 @@ struct InspectorPane: View {
                 
                 if changed {
                     currentTracks[i].isDirty = true
+                    
+                    
                 }
             }
         }
@@ -542,20 +544,34 @@ struct InspectorPane: View {
     
     @MainActor
     private func copyArtworkToPasteboard() {
-        guard let image = displayedArtworkImage else { return }
+        let sourceArtworkData = selectedTracks.first?.artworkData ?? stagedArtworkData
+        guard let image = displayedArtworkImage ?? sourceArtworkData.flatMap(NSImage.init(data:)) else {
+            return
+        }
+
         let pb = NSPasteboard.general
         pb.clearContents()
-        
-        if let jpegData = stagedArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image) {
-            pb.setData(jpegData, forType: jpegPasteboardType)
+
+        let dataToCopy = sourceArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image)
+        if let dataToCopy {
+            stagedArtworkData = dataToCopy
+            let item = NSPasteboardItem()
+            item.setData(dataToCopy, forType: jpegPasteboardType)
+            if let tiffData = image.tiffRepresentation {
+                item.setData(tiffData, forType: .tiff)
+            }
+            pb.writeObjects([item])
+        } else {
+            pb.writeObjects([image])
         }
-        pb.writeObjects([image])
+
+
     }
-    
+
     @MainActor
     private func pasteArtworkFromPasteboard() {
         let pb = NSPasteboard.general
-        
+
         // 1. File URLs copied in Finder
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let imageURL = urls.first(where: { isImageFileURL($0) }),
@@ -564,18 +580,17 @@ struct InspectorPane: View {
             handleArtworkPrepared(jpegData)
             return
         }
-        
-        // 2. Direct image / webpage image copied to clipboard
+
+        // 2. Prefer raw JPEG/PNG bytes first to avoid re-encoding
+        if let rawData = pb.data(forType: jpegPasteboardType) ?? pb.data(forType: pngPasteboardType) {
+            handleArtworkPrepared(rawData)
+            return
+        }
+
+        // 3. Fallback for external images (e.g., browser/Preview)
         if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
            let image = images.first,
            let jpegData = ArtworkProcessor.prepareJPEGData(from: image) {
-            handleArtworkPrepared(jpegData)
-            return
-        }
-        
-        // 3. Raw JPEG/PNG data fallback
-        if let data = pb.data(forType: jpegPasteboardType) ?? pb.data(forType: pngPasteboardType),
-           let jpegData = ArtworkProcessor.prepareJPEGData(from: data) {
             handleArtworkPrepared(jpegData)
         }
     }

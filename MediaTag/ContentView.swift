@@ -95,7 +95,7 @@ struct ContentView: View {
     @State private var selectedIDs: Set<TrackItem.ID> = []
     @State private var dropMode: DropMode = .replace
     @State private var isTargeted = false
-    @State private var lastActionSummary = "Ready — drop MP3s or a folder"
+    @State private var lastActionSummary = "Ready — drop audio files or a folder"
     @State private var sortOrder: [KeyPathComparator<TrackItem>] = [
         .init(\.fileName, order: .forward)
     ]
@@ -103,7 +103,7 @@ struct ContentView: View {
     @State private var startTrackNumber: Int = 1
     @State private var useLeadingZeros: Bool = false
     
-    @State private var tagService = ID3TagService()
+    //@State private var tagService = ID3TagService()
 
     @State private var isSaving = false
     @State private var savedProgress: Double = 0
@@ -111,6 +111,7 @@ struct ContentView: View {
     
     @StateObject private var patternStore = TagPatternStore()
     @State private var showingTagRenamer = false
+    @State private var showingBookInfo = false
     
     private var sortedTracks: [TrackItem] {
         tracks.sorted(using: sortOrder)
@@ -130,6 +131,7 @@ struct ContentView: View {
     @State private var debugAlertMessage = ""
     @State private var showDebugAlert = false
     
+    private let tagStore = MediaTagStore()
     
     var body: some View {
         
@@ -206,7 +208,18 @@ struct ContentView: View {
                     ) {
                         showingTagRenamer = true
                     }
-
+                    
+                    toolbarButton(
+                        id: "lookup-book",
+                        title: "Lookup Book",
+                        systemImage: "book.closed",
+                        disabled: selectedTracks.isEmpty,
+                        help: "Open the book information panel"
+                    ) {
+                        showingBookInfo = true
+                    }
+                    
+                    
                     toolbarButton(
                         id: "save",
                         title: "Save Changes",
@@ -274,6 +287,8 @@ struct ContentView: View {
                     }
                 }
             }
+            
+            .sheet(isPresented: $showingBookInfo, content: bookInfoSheetView)
             
             .sheet(isPresented: $showingTagRenamer) {
                 let currentOrder = sortedTracks.map(\.id)
@@ -499,6 +514,17 @@ struct ContentView: View {
         }
     }
     
+    @ViewBuilder
+    private func bookInfoSheetView() -> some View {
+        let firstTrack = selectedTracks.first
+        let targetIDs = selectedIDs
+        BookInfoSheet(
+            initialAuthor: firstTrack?.artist ?? "",
+            initialAlbum: firstTrack?.album ?? ""
+        ) { candidate, selection in
+            applyBookMetadata(candidate, selection: selection, selectedIDs: targetIDs)
+        }
+    }
     
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
@@ -612,19 +638,19 @@ struct ContentView: View {
         return true
     }
     
-
+/*
     func ingestBatch(urls: [URL]) {
         var seenBatchURLs = Set<URL>()
-        var mp3URLs: [URL] = []
+        var audioURLs: [URL] = []
 
         for url in urls {
-            for candidate in collectMP3URLs(from: url) where seenBatchURLs.insert(candidate).inserted {
-                mp3URLs.append(candidate)
+            for candidate in collectAudioURLs(from: url) where seenBatchURLs.insert(candidate).inserted {
+                audioURLs.append(candidate)
             }
         }
 
 
-        let newItems: [TrackItem] = mp3URLs.map { fileURL in
+        let newItems: [TrackItem] = audioURLs.map { fileURL in
             let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
             let meta = tagService.readMetadata(from: fileURL)
 
@@ -663,6 +689,72 @@ struct ContentView: View {
         }
     }
     
+ */
+    
+    func ingestBatch(urls: [URL]) {
+        var seenBatchURLs = Set<URL>()
+        var audioURLs: [URL] = []
+
+        for url in urls {
+            for candidate in collectAudioURLs(from: url) where seenBatchURLs.insert(candidate).inserted {
+                audioURLs.append(candidate)
+            }
+        }
+
+        let newItems: [TrackItem] = audioURLs.map { fileURL in
+            let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
+            let meta = tagStore.readMetadata(from: fileURL)
+
+            return TrackItem(
+                url: fileURL,
+                title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
+                artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
+                album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
+                albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
+                genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
+                year: (meta.year?.isEmpty == false) ? meta.year! : "",
+                trackNumber: meta.trackNumber,
+                discNumber: meta.discNumber,
+                comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
+                trackTotal: meta.trackTotal,
+                discTotal: meta.discTotal,
+                artworkData: meta.artworkData,
+                fileName: fileURL.lastPathComponent
+            )
+        }
+
+        let batchLabel = formatBatchNoun(for: newItems)
+
+        if dropMode == .replace {
+            recordTrackEdit(summary: "Replaced with \(newItems.count) \(batchLabel)") { currentTracks in
+                currentTracks = newItems
+            }
+            selectedIDs = Set(newItems.map(\.id))
+        } else {
+            let existingURLs = Set(tracks.map(\.url))
+            let uniqueAdditions = newItems.filter { !existingURLs.contains($0.url) }
+            let addLabel = formatBatchNoun(for: uniqueAdditions)
+            recordTrackEdit(summary: "Added \(uniqueAdditions.count) \(addLabel)") { currentTracks in
+                currentTracks.append(contentsOf: uniqueAdditions)
+            }
+            if !uniqueAdditions.isEmpty {
+                selectedIDs = Set(uniqueAdditions.map(\.id))
+            }
+        }
+        
+    }
+    
+    private func formatBatchNoun(for items: [TrackItem]) -> String {
+        let extensions = Set(items.map { $0.url.pathExtension.lowercased() })
+        if extensions == ["mp3"] {
+            return items.count == 1 ? "MP3" : "MP3s"
+        }
+        if extensions == ["flac"] {
+            return items.count == 1 ? "FLAC" : "FLACs"
+        }
+        return items.count == 1 ? "audio file" : "audio files"
+    }
+    
     private func removeSelectedTracks() {
         guard !selectedIDs.isEmpty else { return }
         let idsToRemove = selectedIDs
@@ -690,27 +782,36 @@ struct ContentView: View {
         selectedIDs.subtract(ids)
     }
     
-    private func collectMP3URLs(from url: URL) -> [URL] {
+    private static let supportedExtensions: Set<String> = ["mp3", "flac"]
+
+    private func collectAudioURLs(from url: URL) -> [URL] {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return [] }
-        
+
         if !isDir.boolValue {
-            return url.pathExtension.lowercased() == "mp3" ? [url] : []
+            return Self.supportedExtensions.contains(url.pathExtension.lowercased()) ? [url] : []
         }
-        
+
         let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
         )
-        
+
         var results: [URL] = []
         while let fileURL = enumerator?.nextObject() as? URL {
-            if fileURL.pathExtension.lowercased() == "mp3" {
-                results.append(fileURL)
+            let ext = fileURL.pathExtension.lowercased()
+            if Self.supportedExtensions.contains(ext) {
+                let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
+                if values?.isRegularFile != false {
+                    results.append(fileURL)
+                }
             }
         }
-        return results.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+
+        return results.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
     }
     
     @State private var saveErrors: [TrackSaveError] = []
@@ -749,7 +850,7 @@ struct ContentView: View {
                         currentTrack.url = resolvedURL
                     }
                     
-                    let updatedTrack = try await tagService.saveSingleTrack(currentTrack)
+                    let updatedTrack = try await tagStore.saveSingleTrack(currentTrack)
                     tracks[index].url = updatedTrack.url
                     tracks[index].isDirty = updatedTrack.isDirty
                     savedCount += 1
@@ -768,6 +869,15 @@ struct ContentView: View {
                 completed += 1
                 savedProgress = Double(completed) / Double(total)
                 await Task.yield()
+            }
+            
+            
+            for i in tracks.indices {
+                let awSize = tracks[i].artworkData?.count ?? 0
+                let awHash = tracks[i].artworkData?.hashValue ?? 0
+                let file = tracks[i].fileName ?? "none"
+                let stage = "save"
+                print("stage: " + stage + " file: " + file + " artwork size: \(awSize)  hash: \(awHash)")
             }
             
             isSaving = false
@@ -868,7 +978,54 @@ struct ContentView: View {
         )
     }
     
+    private func applyBookMetadata(
+        _ candidate: BookCandidate,
+        selection: BookFieldSelection,
+        selectedIDs: Set<TrackItem.ID>
+    ) {
+        let yearString = candidate.firstPublishYear.map(String.init)
+        var summary = "Apply book metadata"
 
+        recordTrackEdit(summary: summary) { workingTracks in
+            var updatedCount = 0
+
+            for index in workingTracks.indices where selectedIDs.contains(workingTracks[index].id) {
+                var changed = false
+
+                if selection.applyAuthor, !candidate.authorName.isEmpty, workingTracks[index].artist != candidate.authorName {
+                    workingTracks[index].artist = candidate.authorName
+                    changed = true
+                }
+                if selection.applyAlbumArtist, !candidate.authorName.isEmpty, workingTracks[index].albumArtist != candidate.authorName {
+                    workingTracks[index].albumArtist = candidate.authorName
+                    changed = true
+                }
+                if selection.applyAlbum, !candidate.title.isEmpty, workingTracks[index].album != candidate.title {
+                    workingTracks[index].album = candidate.title
+                    changed = true
+                }
+                if selection.applyYear, let yearString, workingTracks[index].year != yearString {
+                    workingTracks[index].year = yearString
+                    changed = true
+                }
+                if selection.applyComments, let synopsis = candidate.synopsis, !synopsis.isEmpty, workingTracks[index].comment != synopsis {
+                    workingTracks[index].comment = synopsis
+                    changed = true
+                }
+
+                if changed {
+                    workingTracks[index].isDirty = true
+                    updatedCount += 1
+                }
+            }
+
+            summary = updatedCount == 1
+                ? "Apply book metadata to 1 track"
+                : "Apply book metadata to \(updatedCount) tracks"
+        }
+    }
+    
+    
 }
 
 

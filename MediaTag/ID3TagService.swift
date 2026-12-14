@@ -51,7 +51,7 @@ struct ParsedTagMetadata {
     var artworkData: Data?
 }
 
-struct ID3TagService {
+struct ID3TagService: AudioTagService {
     private let editor = ID3TagEditor()
 
     func readMetadata(from url: URL) -> ParsedTagMetadata {
