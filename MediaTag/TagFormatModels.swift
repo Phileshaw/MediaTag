@@ -275,7 +275,7 @@ final class TagPatternStore: ObservableObject {
         let trimmedCustom = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let name = !trimmedCustom.isEmpty
             ? trimmedCustom
-            : cleanedSteps.map(stepDisplaySummary).joined(separator: "; ")
+            : ""
 
         let entry = TagFormatPreset(name: name, steps: cleanedSteps, lastUsed: .now)
         history.insert(entry, at: 0)

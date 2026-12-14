@@ -181,7 +181,7 @@ struct ContentView: View {
                 }
 
 
-                ToolbarItemGroup(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .automatic) {
                     toolbarButton(
                         id: "renumber",
                         title: "Track Numbers",
@@ -216,6 +216,28 @@ struct ContentView: View {
                         help: "Save the tag changes to disk - this cannot be undone",
                         action: performSave
                     )
+                }
+                
+                ToolbarItemGroup(placement: .automatic) {
+                    toolbarButton(
+                        id: "remove-selected",
+                        title: "Remove Selected",
+                        systemImage: "trash",
+                        disabled: selectedTracks.isEmpty,
+                        help: "Remove selected tracks from the list"
+                    ) {
+                        removeSelectedTracks()
+                    }
+
+                    toolbarButton(
+                        id: "remove-all",
+                        title: "Remove All",
+                        systemImage: "trash.slash",
+                        disabled: tracks.isEmpty,
+                        help: "Remove all tracks from the list"
+                    ) {
+                        clearAllTracks()
+                    }
                 }
 
             }
@@ -408,17 +430,7 @@ struct ContentView: View {
                 .opacity(isSaving ? 1 : 0)
                 .accessibilityHidden(!isSaving)
 
-                Button("Remove Selected") {
-                    removeSelectedTracks()
-                    lastActionSummary = "Removed selected files"
-                }
-                .disabled(selectedIDs.isEmpty || isSaving)
                 
-                Button("Remove All") {
-                    clearAllTracks()
-                    lastActionSummary = "Removed all files"
-                }
-                .disabled(tracks.isEmpty || isSaving)
             }
 
             Text("\(tracks.count) files · \(lastActionSummary)")

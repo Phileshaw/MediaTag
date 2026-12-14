@@ -1,0 +1,58 @@
+# Created by https://www.toptal.com/developers/gitignore/api/swiftpm,xcode
+# Edit at https://www.toptal.com/developers/gitignore?templates=swiftpm,xcode
+
+### SwiftPM ###
+Packages
+.build/
+xcuserdata
+DerivedData/
+*.xcodeproj
+
+
+### Xcode ###
+## User settings
+xcuserdata/
+
+## Xcode 8 and earlier
+*.xcscmblueprint
+*.xccheckout
+
+### Xcode Patch ###
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+!*.xcodeproj/project.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+/*.gcno
+**/xcshareddata/WorkspaceSettings.xcsettings
+
+### Build Directories ###
+build-ios/
+build-macos/
+install/
+
+### macOS ###
+.DS_Store
+.AppleDouble
+.LSOverride
+
+### Example app ###
+# The demo app ships a committed, standalone-openable generated Xcode project.
+!Examples/TagLibSwiftDemo/TagLibSwiftDemo.xcodeproj
+!Examples/TagLibSwiftDemo/TagLibSwiftDemo.xcodeproj/**
+# ...but never the per-user bits (any xcuserdata, incl. the nested workspace one).
+Examples/TagLibSwiftDemo/TagLibSwiftDemo.xcodeproj/**/xcuserdata/
+Examples/TagLibSwiftDemo/TagLibSwiftDemo.xcodeproj/xcuserdata/
+Examples/TagLibSwiftDemo/TagLibSwiftDemo.xcworkspace/
+
+### Test Resources ###
+Tests/TagLibSwiftTests/Resources/*.mp3
+!Tests/TagLibSwiftTests/Resources/create_test_mp3.sh
+# Multi-format fixtures are generated at test time (or via
+# create_test_fixtures.sh); only the generator scripts are tracked.
+Tests/TagLibSwiftTests/Resources/*.flac
+Tests/TagLibSwiftTests/Resources/*.m4a
+Tests/TagLibSwiftTests/Resources/*.ogg
+!Tests/TagLibSwiftTests/Resources/create_test_fixtures.sh
+
+# End of https://www.toptal.com/developers/gitignore/api/swiftpm,xcode

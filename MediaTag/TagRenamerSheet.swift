@@ -66,7 +66,8 @@ struct TagRenamerSheet: View {
                 )) {
                     Text("Load saved or recent pattern…").tag(UUID?.none)
                     ForEach(patternStore.history) { item in
-                        Text("\(item.name) — \(item.summary)").tag(Optional(item.id))
+                        Text("\(item.summary)").tag(Optional(item.id))
+                        //Text("\(item.name) — \(item.summary)").tag(Optional(item.id))
                     }
                 }
             }
@@ -107,8 +108,7 @@ struct TagRenamerSheet: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: isSelected ? "record.circle.fill" : "circle")
-                                Text("Step \(index + 1)")
-                                    .fontWeight(isSelected ? .semibold : .regular)
+                                    .offset(y: 4)
                             }
                         }
                         .buttonStyle(.plain)
