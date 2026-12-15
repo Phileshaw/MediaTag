@@ -23,6 +23,7 @@ struct BookInfoSheet: View {
     @State private var isLoadingSynopsis = false
     @State private var errorMessage: String?
     @State private var editableGenre: String = ""
+    @State private var editableSynopsis: String = ""
     
     private let service = OpenLibraryService()
 
@@ -216,6 +217,9 @@ struct BookInfoSheet: View {
                             )
                             .disabled(candidate.firstPublishYear == nil)
 
+                            Toggle("Artwork (Square Canvas)", isOn: $fieldSelection.applyArtwork)
+                                .disabled(candidate.squareCoverData == nil)
+                            
                             HStack(spacing: 8) {
                                 Toggle("Genre:", isOn: $fieldSelection.applyGenre)
                                     .disabled(editableGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -249,26 +253,38 @@ struct BookInfoSheet: View {
                                 }
                             }
 
-                            Toggle("Comments (Synopsis)", isOn: $fieldSelection.applyComments)
-                                .disabled((candidate.synopsis ?? "").isEmpty)
+                            HStack {
+                                Toggle("Comments (Synopsis)", isOn: $fieldSelection.applyComments)
+                                    .toggleStyle(.checkbox)
+                                    .disabled(editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                if isLoadingSynopsis {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                            }
+
+                            TextEditor(text: $editableSynopsis)
+                                .font(.callout)
+                                .frame(minHeight: 90, maxHeight: 150)
+                                .padding(4)
+                                .background(Color(nsColor: .textBackgroundColor))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+                                )
+                                .onChange(of: editableSynopsis) { _, newValue in
+                                    let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    if hasText {
+                                        fieldSelection.applyComments = true
+                                    } else {
+                                        fieldSelection.applyComments = false
+                                    }
+                                }
                         }
                         .toggleStyle(.checkbox)
 
-                        Divider()
-
-                        HStack {
-                            Text("Synopsis")
-                                .font(.subheadline.weight(.semibold))
-                            if isLoadingSynopsis {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                        }
-
-                        Text(candidate.synopsis ?? (isLoadingSynopsis ? "Loading synopsis..." : "No synopsis available for this work."))
-                            .font(.callout)
-                            .foregroundStyle(candidate.synopsis == nil ? .secondary : .primary)
-                            .textSelection(.enabled)
                     }
                     .padding(16)
                 }
@@ -286,8 +302,13 @@ struct BookInfoSheet: View {
             Spacer()
             Button("Apply to Selected Tracks") {
                 guard var candidate = selectedCandidate else { return }
+
                 let trimmedGenre = editableGenre.trimmingCharacters(in: .whitespacesAndNewlines)
                 candidate.genre = trimmedGenre.isEmpty ? nil : trimmedGenre
+
+                let trimmedSynopsis = editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines)
+                candidate.synopsis = trimmedSynopsis.isEmpty ? nil : trimmedSynopsis
+
                 onApply(candidate, fieldSelection)
                 dismiss()
             }
@@ -360,8 +381,168 @@ struct BookInfoSheet: View {
                     fieldSelection.applyComments = false
                 }
             }
+            if let coverURL = candidates[index].coverURL {
+                if let (imageData, response) = try? await URLSession.shared.data(from: coverURL),
+                   let http = response as? HTTPURLResponse,
+                   (200...299).contains(http.statusCode),
+                   let nsImage = NSImage(data: imageData),
+                   let squared = CoverCanvasProcessor.squareJPEGData(from: nsImage) {
+                    if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
+                        candidates[currentIndex].squareCoverData = squared
+                    }
+                }
+            }
+            
+            if selectedCandidateID == id, editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                editableSynopsis = details.synopsis ?? ""
+            }
+            let hasSynopsis = !editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !hasSynopsis {
+                fieldSelection.applyComments = false
+            }
         } catch {
             // Leave existing fields intact on failure
         }
+    }
+    
+
+
+    enum CoverCanvasProcessor {
+        static func squareJPEGData(
+            from image: NSImage,
+            backgroundColor: NSColor? = nil,
+            jpegQuality: CGFloat = 0.88
+        ) -> Data? {
+            guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return nil
+            }
+
+            let sourceWidth = cgImage.width
+            let sourceHeight = cgImage.height
+            guard sourceWidth > 0, sourceHeight > 0 else { return nil }
+
+            let fillColor = backgroundColor
+                ?? dominantColor(from: cgImage)
+                ?? .white
+
+            let side = max(sourceWidth, sourceHeight)
+            let xOffset = CGFloat(side - sourceWidth) / 2.0
+            let yOffset = CGFloat(side - sourceHeight) / 2.0
+
+            guard let bitmapRep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: side,
+                pixelsHigh: side,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                return nil
+            }
+
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+
+            guard let context = NSGraphicsContext(bitmapImageRep: bitmapRep) else {
+                return nil
+            }
+            NSGraphicsContext.current = context
+
+            fillColor.setFill()
+            NSRect(x: 0, y: 0, width: side, height: side).fill()
+
+            context.cgContext.draw(
+                cgImage,
+                in: CGRect(x: xOffset, y: yOffset, width: CGFloat(sourceWidth), height: CGFloat(sourceHeight))
+            )
+
+            context.flushGraphics()
+
+            return bitmapRep.representation(
+                using: .jpeg,
+                properties: [.compressionFactor: jpegQuality]
+            )
+        }
+        
+        static func dominantColor(from cgImage: CGImage, sampleSize: Int = 24) -> NSColor? {
+            let width = max(1, sampleSize)
+            let height = max(1, sampleSize)
+            
+            guard let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return nil
+            }
+            
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            
+            guard let pixelData = context.data else { return nil }
+            let bytes = pixelData.bindMemory(to: UInt8.self, capacity: width * height * 4)
+            
+            var totalR: Double = 0
+            var totalG: Double = 0
+            var totalB: Double = 0
+            var totalWeight: Double = 0
+            
+            for i in stride(from: 0, to: width * height * 4, by: 4) {
+                let a = Double(bytes[i + 3]) / 255.0
+                if a < 0.05 { continue }
+                
+                // Un-premultiply if needed, then weight by alpha
+                let r = Double(bytes[i]) / a
+                let g = Double(bytes[i + 1]) / a
+                let b = Double(bytes[i + 2]) / a
+                
+                totalR += r * a
+                totalG += g * a
+                totalB += b * a
+                totalWeight += a
+            }
+            
+            guard totalWeight > 0 else { return nil }
+            
+            let sampled = NSColor(
+                red: CGFloat((totalR / totalWeight) / 255.0),
+                green: CGFloat((totalG / totalWeight) / 255.0),
+                blue: CGFloat((totalB / totalWeight) / 255.0),
+                alpha: 1.0
+            )
+
+            return sampled.boostingSaturation(by: 1.25)
+        }
+    }
+}
+
+extension NSColor {
+    func boostingSaturation(by factor: CGFloat = 1.25, minimumSaturation: CGFloat = 0.0) -> NSColor {
+        guard let hsb = usingColorSpace(.deviceRGB) ?? usingColorSpace(.sRGB) else {
+            return self
+        }
+
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+
+        hsb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+
+        let boostedSaturation = min(max(saturation * factor, minimumSaturation), 1.0)
+        return NSColor(
+            hue: hue,
+            saturation: boostedSaturation,
+            brightness: brightness,
+            alpha: alpha
+        )
     }
 }

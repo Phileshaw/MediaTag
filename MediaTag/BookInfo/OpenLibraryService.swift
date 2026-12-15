@@ -18,7 +18,8 @@ struct BookCandidate: Identifiable, Hashable {
     var synopsis: String?
     var subjects: [String] = []
     var genre: String?
-
+    var squareCoverData: Data?
+    
     var coverURL: URL? {
         guard let coverID else { return nil }
         return URL(string: "https://covers.openlibrary.org/b/id/\(coverID)-M.jpg")
@@ -32,6 +33,7 @@ struct BookFieldSelection {
     var applyYear = true
     var applyGenre = true
     var applyComments = false
+    var applyArtwork = false
 }
 
 struct WorkDetails: Sendable {

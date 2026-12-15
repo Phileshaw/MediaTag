@@ -62,6 +62,9 @@ struct TrackItem: Identifiable, Hashable {
     var sortArtist: String { artist ?? "" }
     var sortAlbum: String { album ?? "" }
     var sortFileName: String { fileName ?? "" }
+
+    var durationMs: Int?
+
 }
 
 

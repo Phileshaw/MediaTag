@@ -9,7 +9,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let tagService = ID3TagService()
+//private let tagService = ID3TagService()
 
 enum DropMode: String, CaseIterable, Identifiable {
     case replace = "Replace"
@@ -103,7 +103,6 @@ struct ContentView: View {
     @State private var startTrackNumber: Int = 1
     @State private var useLeadingZeros: Bool = false
     
-    //@State private var tagService = ID3TagService()
 
     @State private var isSaving = false
     @State private var savedProgress: Double = 0
@@ -112,6 +111,7 @@ struct ContentView: View {
     @StateObject private var patternStore = TagPatternStore()
     @State private var showingTagRenamer = false
     @State private var showingBookInfo = false
+    @State private var showingAlbumMatcher = false
     
     private var sortedTracks: [TrackItem] {
         tracks.sorted(using: sortOrder)
@@ -132,6 +132,8 @@ struct ContentView: View {
     @State private var showDebugAlert = false
     
     private let tagStore = MediaTagStore()
+    
+    private let musicBrainzService = MusicBrainzService()
     
     var body: some View {
         
@@ -219,6 +221,15 @@ struct ContentView: View {
                         showingBookInfo = true
                     }
                     
+                    toolbarButton(
+                        id: "match-album",
+                        title: "Match Album",
+                        systemImage: "opticaldisc",
+                        disabled: selectedTracks.isEmpty,
+                        help: "Search MusicBrainz and match album metadata"
+                    ) {
+                        showingAlbumMatcher = true
+                    }
                     
                     toolbarButton(
                         id: "save",
@@ -289,6 +300,8 @@ struct ContentView: View {
             }
             
             .sheet(isPresented: $showingBookInfo, content: bookInfoSheetView)
+
+            .sheet(isPresented: $showingAlbumMatcher, content: albumMatcherSheetView)
             
             .sheet(isPresented: $showingTagRenamer) {
                 let currentOrder = sortedTracks.map(\.id)
@@ -304,7 +317,9 @@ struct ContentView: View {
             
             .onReceive(NotificationCenter.default.publisher(for: .openAudioFiles)) { notification in
                 guard let urls = notification.userInfo?["urls"] as? [URL], !urls.isEmpty else { return }
-                ingestBatch(urls: urls)
+                Task{
+                    await ingestBatch(urls: urls)
+                }
             }
             
             .onChange(of: urlStore.pendingURLs) { _, newURLs in
@@ -315,8 +330,9 @@ struct ContentView: View {
                 debugAlertTitle = "ContentView .onChange (\(batch.count))"
                 debugAlertMessage = batch.map(\.path).joined(separator: "\n")
                 showDebugAlert = true
-                
-                ingestBatch(urls: batch)
+                Task{
+                    await ingestBatch(urls: batch)
+                }
             }
 
             .onAppear {
@@ -389,7 +405,9 @@ struct ContentView: View {
         guard !urlStore.pendingURLs.isEmpty else { return }
         let batch = urlStore.pendingURLs
         urlStore.pendingURLs.removeAll()
-        ingestBatch(urls: batch)
+        Task {
+            await ingestBatch(urls: batch)
+        }
     }
     
     
@@ -526,6 +544,18 @@ struct ContentView: View {
         }
     }
     
+    @ViewBuilder
+    private func albumMatcherSheetView() -> some View {
+        let targetTracks = selectedTracks.isEmpty ? tracks : selectedTracks
+        AlbumMatcherView(
+            tracks: targetTracks,
+            musicBrainzService: musicBrainzService,
+            durationLoader: durationLoader
+        ) { result in
+            applyAlbumMatchResult(result, to: targetTracks)
+        }
+    }
+    
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
             TableColumn("Filename", value: \.sortFileName) { track in
@@ -632,97 +662,57 @@ struct ContentView: View {
         }
 
         group.notify(queue: .main) {
-            ingestBatch(urls: droppedURLs)
+            Task{
+                await ingestBatch(urls: droppedURLs)
+            }
         }
 
         return true
     }
     
-/*
-    func ingestBatch(urls: [URL]) {
-        var seenBatchURLs = Set<URL>()
-        var audioURLs: [URL] = []
 
+    private let durationLoader = AudioDurationLoader()
+
+    func ingestBatch(urls: [URL]) async {
+        var seenBatchURLs = Set<URL>()
+            var audioURLs: [URL] = []
+        
+        
         for url in urls {
             for candidate in collectAudioURLs(from: url) where seenBatchURLs.insert(candidate).inserted {
                 audioURLs.append(candidate)
             }
         }
-
-
-        let newItems: [TrackItem] = audioURLs.map { fileURL in
-            let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
-            let meta = tagService.readMetadata(from: fileURL)
-
-            return TrackItem(
-                url: fileURL,
-                title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
-                artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
-                album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
-                albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
-                genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
-                year: (meta.year?.isEmpty == false) ? meta.year! : "",
-                trackNumber: meta.trackNumber,
-                discNumber: meta.discNumber,
-                comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
-                trackTotal: meta.trackTotal,
-                discTotal: meta.discTotal,
-                artworkData: meta.artworkData,
-                fileName: fileURL.lastPathComponent
-            )
-        }
-
-        if dropMode == .replace {
-            recordTrackEdit(summary: "Replaced with \(newItems.count) MP3s") { currentTracks in
-                currentTracks = newItems
-            }
-            selectedIDs = Set(newItems.map(\.id))
-        } else {
-            let existingURLs = Set(tracks.map(\.url))
-            let uniqueAdditions = newItems.filter { !existingURLs.contains($0.url) }
-            recordTrackEdit(summary: "Added \(uniqueAdditions.count) MP3s") { currentTracks in
-                currentTracks.append(contentsOf: uniqueAdditions)
-            }
-            if !uniqueAdditions.isEmpty {
-                selectedIDs = Set(uniqueAdditions.map(\.id))
-            }
-        }
-    }
-    
- */
-    
-    func ingestBatch(urls: [URL]) {
-        var seenBatchURLs = Set<URL>()
-        var audioURLs: [URL] = []
-
-        for url in urls {
-            for candidate in collectAudioURLs(from: url) where seenBatchURLs.insert(candidate).inserted {
-                audioURLs.append(candidate)
-            }
-        }
-
-        let newItems: [TrackItem] = audioURLs.map { fileURL in
+        
+        var newItems: [TrackItem] = []
+        newItems.reserveCapacity(audioURLs.count)
+        
+        for fileURL in audioURLs {
             let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
             let meta = tagStore.readMetadata(from: fileURL)
-
-            return TrackItem(
-                url: fileURL,
-                title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
-                artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
-                album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
-                albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
-                genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
-                year: (meta.year?.isEmpty == false) ? meta.year! : "",
-                trackNumber: meta.trackNumber,
-                discNumber: meta.discNumber,
-                comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
-                trackTotal: meta.trackTotal,
-                discTotal: meta.discTotal,
-                artworkData: meta.artworkData,
-                fileName: fileURL.lastPathComponent
+            //let durationMs = await durationLoader.durationMs(for: fileURL)
+            
+            newItems.append(
+                TrackItem(
+                    url: fileURL,
+                    title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
+                    artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
+                    album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
+                    albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
+                    genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
+                    year: (meta.year?.isEmpty == false) ? meta.year! : "",
+                    trackNumber: meta.trackNumber,
+                    discNumber: meta.discNumber,
+                    comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
+                    trackTotal: meta.trackTotal,
+                    discTotal: meta.discTotal,
+                    artworkData: meta.artworkData,
+                    fileName: fileURL.lastPathComponent,
+                    durationMs: nil
+                )
             )
         }
-
+        
         let batchLabel = formatBatchNoun(for: newItems)
 
         if dropMode == .replace {
@@ -1012,7 +1002,12 @@ struct ContentView: View {
                     workingTracks[index].comment = synopsis
                     changed = true
                 }
-
+                if selection.applyArtwork,
+                   let coverData = candidate.squareCoverData,
+                   workingTracks[index].artworkData != coverData {
+                    workingTracks[index].artworkData = coverData
+                    changed = true
+                }
                 if changed {
                     workingTracks[index].isDirty = true
                     updatedCount += 1
@@ -1025,7 +1020,34 @@ struct ContentView: View {
         }
     }
     
-    
+    private func applyAlbumMatchResult(_ result: AlbumMatchResult, to targetTracks: [TrackItem]) {
+        let targetIDs = Set(targetTracks.map(\.id))
+        let summary = "Match Album: \(result.release.title)"
+
+        recordTrackEdit(summary: summary) { workingTracks in
+            for index in workingTracks.indices where targetIDs.contains(workingTracks[index].id) {
+                let trackID = workingTracks[index].id
+
+                if let newTitle = result.acceptedTitles[trackID], newTitle != workingTracks[index].title {
+                    workingTracks[index].title = newTitle
+                }
+
+                if !result.release.title.isEmpty {
+                    workingTracks[index].album = result.release.title
+                }
+                if !result.release.artistSummary.isEmpty {
+                    workingTracks[index].albumArtist = result.release.artistSummary
+                }
+                if !result.release.releaseYear.isEmpty {
+                    workingTracks[index].year = result.release.releaseYear
+                }
+
+                if let artData = result.coverArtData {
+                    workingTracks[index].artworkData = artData
+                }
+            }
+        }
+    }
 }
 
 
