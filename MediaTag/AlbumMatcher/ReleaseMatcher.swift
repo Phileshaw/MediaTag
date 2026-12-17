@@ -71,6 +71,11 @@ struct ReleaseMatcher: Sendable {
         }.map(\.element)
     }
 
+    private func clampScore(_ raw: Double) -> Double {
+        let clamped = max(1.0, min(100.0, raw))
+        return (clamped * 10).rounded() / 10
+    }
+
     private func score(
         release: MBRelease,
         tracks: [TrackDurationInput],
@@ -81,14 +86,23 @@ struct ReleaseMatcher: Sendable {
         let candidateTracks = flattenedTracks(from: release)
         guard !candidateTracks.isEmpty else { return nil }
 
-        var totalScore: Double = 0
+        // Max raw points:
+        // - Duration alignment: up to 20.0 per local track
+        // - Track count match: +25.0 (or -10.0 per track difference)
+        // - Year: +10.0 (or up to -10.0)
+        // - Album & Artist: up to +15.0 total
+        let maxDurationPoints = Double(max(1, tracks.count)) * 20.0
+        let maxMetadataPoints = 25.0 + 10.0 + 15.0 // 50.0
+        let maxRawPoints = maxDurationPoints + maxMetadataPoints
+
+        var rawScore: Double = 0
 
         // 1. Track count proximity
         let countDiff = abs(candidateTracks.count - tracks.count)
         if countDiff == 0 {
-            totalScore += 40.0
+            rawScore += 25.0
         } else {
-            totalScore -= Double(countDiff) * 8.0
+            rawScore -= Double(countDiff) * 10.0
         }
 
         // 2. Duration alignment & title mapping
@@ -119,20 +133,15 @@ struct ReleaseMatcher: Sendable {
                         let delta = abs(cMs - fileMs)
                         if delta <= toleranceMs {
                             let proximity = 1.0 - (Double(delta) / Double(max(1, toleranceMs)))
-                            totalScore += 10.0 + (10.0 * proximity)
-                            mappings[fileTrack.id] = MatchedTrackTitle(
-                                trackID: fileTrack.id,
-                                title: cTrack.title,
-                                durationDeltaMs: cMs - fileMs
-                            )
+                            rawScore += 10.0 + (10.0 * proximity)
                         } else {
-                            totalScore -= min(15.0, Double(delta) / 2000.0)
-                            mappings[fileTrack.id] = MatchedTrackTitle(
-                                trackID: fileTrack.id,
-                                title: cTrack.title,
-                                durationDeltaMs: cMs - fileMs
-                            )
+                            rawScore -= min(10.0, Double(delta) / 2000.0)
                         }
+                        mappings[fileTrack.id] = MatchedTrackTitle(
+                            trackID: fileTrack.id,
+                            title: cTrack.title,
+                            durationDeltaMs: cMs - fileMs
+                        )
                     } else {
                         mappings[fileTrack.id] = MatchedTrackTitle(
                             trackID: fileTrack.id,
@@ -151,16 +160,17 @@ struct ReleaseMatcher: Sendable {
             }
         }
 
-        // 3. Release year proximity (when file year is present)
-        totalScore += yearScore(queryYear: queryYear, releaseYear: release.releaseYear)
+        // 3. Release year proximity
+        rawScore += yearScore(queryYear: queryYear, releaseYear: release.releaseYear)
 
-        // 4. Album / artist tie-breaker
-        totalScore += textSimilarity(queryAlbum, release.title) * 8.0
+        // 4. Album / artist similarity
+        rawScore += textSimilarity(queryAlbum, release.title) * 9.0
         if queryArtist.caseInsensitiveCompare("Unknown Artist") != .orderedSame {
-            totalScore += textSimilarity(queryArtist, release.artistSummary) * 6.0
+            rawScore += textSimilarity(queryArtist, release.artistSummary) * 6.0
         }
 
-        return MatchedRelease(release: release, score: totalScore, matchedTitles: mappings)
+        let normalized = clampScore((rawScore / maxRawPoints) * 100.0)
+        return MatchedRelease(release: release, score: normalized, matchedTitles: mappings)
     }
 
     private func yearScore(queryYear: String, releaseYear: String) -> Double {
@@ -172,10 +182,9 @@ struct ReleaseMatcher: Sendable {
 
         let yearDiff = abs(candidateInt - targetInt)
         if yearDiff == 0 {
-            return 12.0
+            return 10.0
         }
-        // Gradual penalty for anniversary/reissue year drift without overriding strong duration matches
-        return -min(12.0, Double(yearDiff) * 0.4)
+        return -min(10.0, Double(yearDiff) * 0.5)
     }
 
     private func flattenedTracks(from release: MBRelease) -> [MBTrack] {
@@ -192,80 +201,76 @@ struct ReleaseMatcher: Sendable {
         if b.contains(a) || a.contains(b) { return 0.75 }
         return 0.0
     }
-    
-    
+
     func rankSearchCandidates(
-            for tracks: [TrackDurationInput],
-            queryAlbum: String,
-            queryArtist: String,
-            queryYear: String = "",
-            in candidates: [MBRelease]
-        ) -> [MatchedRelease] {
-            guard !candidates.isEmpty else { return [] }
+        for tracks: [TrackDurationInput],
+        queryAlbum: String,
+        queryArtist: String,
+        queryYear: String = "",
+        in candidates: [MBRelease]
+    ) -> [MatchedRelease] {
+        guard !candidates.isEmpty else { return [] }
 
-            let orderedTracks = sortTracks(tracks)
+        let orderedTracks = sortTracks(tracks)
 
-            return candidates.compactMap { release in
-                let flatTracks = flattenedTracks(from: release)
-                if !flatTracks.isEmpty {
-                    return score(
-                        release: release,
-                        tracks: orderedTracks,
-                        queryAlbum: queryAlbum,
-                        queryArtist: queryArtist,
-                        queryYear: queryYear
-                    )
-                }
-
-                var totalScore: Double = 0
-
-                // 1. Track count proximity when summary track count is available
-                if let mbTrackCount = summaryTrackCount(for: release), !tracks.isEmpty {
-                    let countDiff = abs(mbTrackCount - tracks.count)
-                    if countDiff == 0 {
-                        totalScore += 40.0
-                    } else {
-                        totalScore -= Double(countDiff) * 8.0
-                    }
-                }
-
-                // 2. Release year proximity
-                totalScore += yearScore(queryYear: queryYear, releaseYear: release.releaseYear)
-
-                // 3. Album / artist similarity
-                totalScore += textSimilarity(queryAlbum, release.title) * 8.0
-                if queryArtist.caseInsensitiveCompare("Unknown Artist") != .orderedSame {
-                    totalScore += textSimilarity(queryArtist, release.artistSummary) * 6.0
-                }
-
-                return MatchedRelease(release: release, score: totalScore, matchedTitles: [:])
+        return candidates.compactMap { release in
+            let flatTracks = flattenedTracks(from: release)
+            if !flatTracks.isEmpty {
+                return score(
+                    release: release,
+                    tracks: orderedTracks,
+                    queryAlbum: queryAlbum,
+                    queryArtist: queryArtist,
+                    queryYear: queryYear
+                )
             }
-            .sorted { $0.score > $1.score }
-        }
 
-        func matchFullRelease(
-            _ fullRelease: MBRelease,
-            for tracks: [TrackDurationInput],
-            queryAlbum: String,
-            queryArtist: String,
-            queryYear: String = ""
-        ) -> MatchedRelease? {
-            let orderedTracks = sortTracks(tracks)
-            return score(
-                release: fullRelease,
-                tracks: orderedTracks,
-                queryAlbum: queryAlbum,
-                queryArtist: queryArtist,
-                queryYear: queryYear
-            )
-        }
+            // Summary-only fallback normalized to 1...100 (max 50 raw points)
+            var rawScore: Double = 0
 
-        private func summaryTrackCount(for release: MBRelease) -> Int? {
-            // Adjust property name if your MBRelease uses `trackCount` / `track-count`
-            if let media = release.media, !media.isEmpty {
-                let total = media.compactMap(\.trackCount).reduce(0, +)
-                if total > 0 { return total }
+            if let mbTrackCount = summaryTrackCount(for: release), !tracks.isEmpty {
+                let countDiff = abs(mbTrackCount - tracks.count)
+                if countDiff == 0 {
+                    rawScore += 25.0
+                } else {
+                    rawScore -= Double(countDiff) * 10.0
+                }
             }
-            return nil
+
+            rawScore += yearScore(queryYear: queryYear, releaseYear: release.releaseYear)
+            rawScore += textSimilarity(queryAlbum, release.title) * 9.0
+            if queryArtist.caseInsensitiveCompare("Unknown Artist") != .orderedSame {
+                rawScore += textSimilarity(queryArtist, release.artistSummary) * 6.0
+            }
+
+            let normalized = clampScore((rawScore / 50.0) * 100.0)
+            return MatchedRelease(release: release, score: normalized, matchedTitles: [:])
         }
+        .sorted { $0.score > $1.score }
+    }
+
+    func matchFullRelease(
+        _ fullRelease: MBRelease,
+        for tracks: [TrackDurationInput],
+        queryAlbum: String,
+        queryArtist: String,
+        queryYear: String = ""
+    ) -> MatchedRelease? {
+        let orderedTracks = sortTracks(tracks)
+        return score(
+            release: fullRelease,
+            tracks: orderedTracks,
+            queryAlbum: queryAlbum,
+            queryArtist: queryArtist,
+            queryYear: queryYear
+        )
+    }
+
+    private func summaryTrackCount(for release: MBRelease) -> Int? {
+        if let media = release.media, !media.isEmpty {
+            let total = media.compactMap(\.trackCount).reduce(0, +)
+            if total > 0 { return total }
+        }
+        return nil
+    }
 }

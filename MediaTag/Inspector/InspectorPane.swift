@@ -46,6 +46,8 @@ struct InspectorPane: View {
     
     @State private var dirtyFields: Set<EditableTrackField> = []
     
+    @Environment(InspectorState.self) private var inspectorState
+    
     private var selectedTracks: [TrackItem] {
         tracks.filter { selectedIDs.contains($0.id) }
     }
@@ -274,6 +276,20 @@ struct InspectorPane: View {
                     Spacer()
                 }
                 
+                if let size = inspectorState.existingArtworkSize {
+                    let isLowRes = min(size.width, size.height) < 500
+                    HStack {
+                        Spacer()
+                        Label(
+                            "\(Int(size.width)) × \(Int(size.height)) px\(isLowRes ? " (< 500px)" : "")",
+                            systemImage: isLowRes ? "exclamationmark.triangle.fill" : "photo"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(isLowRes ? .orange : .secondary)
+                        Spacer()
+                    }
+                }
+                
                 HStack {
                     Spacer()
                     Button("Choose Artwork...") {
@@ -309,7 +325,13 @@ struct InspectorPane: View {
         }
     }
     
-    
+    private func updateExistingArtworkSize() {
+        if let image = displayedArtworkImage {
+            inspectorState.existingArtworkSize = ArtworkProcessor.pixelSize(of: image)
+        } else {
+            inspectorState.existingArtworkSize = nil
+        }
+    }
     
     private enum ArtworkState {
         case none
@@ -362,6 +384,8 @@ struct InspectorPane: View {
         yearDraft = resolvedString(for: current) { $0.year ?? "" }
         commentDraft = resolvedString(for: current) { $0.comment ?? "" }
         dirtyFields.removeAll()
+        
+        updateExistingArtworkSize()
     }
     
     private func resolvedString(

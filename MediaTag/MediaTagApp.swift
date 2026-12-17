@@ -18,12 +18,18 @@ extension Notification.Name {
     static let openAudioFiles = Notification.Name("MediaTag.openAudioFiles")
 }
 
+@MainActor
+@Observable
+final class InspectorState {
+    var existingArtworkSize: CGSize?
+}
 
 @main
 struct MediaTagApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     
-    @State private var urlStore = IncomingURLStore()
+    //@State private var urlStore = IncomingURLStore()
+    @State private var inspectorState = InspectorState()
     
     @FocusedValue(\.saveAction) private var saveAction
     @FocusedValue(\.renumberAction) private var renumberAction
@@ -54,6 +60,7 @@ struct MediaTagApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(urlStore: appDelegate.urlStore)
+                .environment(inspectorState)
         }
         .commands {
             CommandGroup(replacing: .saveItem) {

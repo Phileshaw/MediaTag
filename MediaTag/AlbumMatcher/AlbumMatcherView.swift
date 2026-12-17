@@ -93,23 +93,25 @@ struct AlbumMatchResult: Sendable {
     let coverArtData: Data?
 }
 
+
+
 struct AlbumMatcherView: View {
     let tracks: [TrackItem]
     let musicBrainzService: MusicBrainzService
     let durationLoader: AudioDurationLoader
     let onApply: (AlbumMatchResult) -> Void
-
+    
     @Environment(\.dismiss) private var dismiss
-
+    
     @State private var albumQuery: String
     @State private var artistQuery: String
     @State private var yearQuery: String
-
+    
     @State private var workingTracks: [TrackItem]
     @State private var candidates: [ScoredReleaseCandidate] = []
     @State private var selectedCandidateID: String?
     @State private var trackProposals: [TrackTitleProposal] = []
-
+    
     @State private var isLoading = false
     @State private var statusMessage = ""
     @State private var errorMessage: String?
@@ -126,11 +128,26 @@ struct AlbumMatcherView: View {
     
     @State private var coverArtTask: Task<Void, Never>?
     @State private var isLoadingCoverArt = false
+    @State private var shouldUpdateArtwork: Bool = false
     
     @State private var detailLoadTask: Task<Void, Never>?
     
-    private let matcher = ReleaseMatcher()
+    
+    @State private var scrollTargetID: ScoredReleaseCandidate.ID?
+    @State private var scrollTrigger = 0
+    
+    @State private var applyGenre = false
+    @State private var editableGenre = ""
+    
+    @State private var applyComment = false
+    @State private var editableComment = ""
+    
+    @State private var releaseGroupCache = ReleaseGroupCache()
 
+    @Environment(InspectorState.self) private var inspectorState
+    
+    private let matcher = ReleaseMatcher()
+    
     init(
         tracks: [TrackItem],
         musicBrainzService: MusicBrainzService = MusicBrainzService(),
@@ -141,37 +158,39 @@ struct AlbumMatcherView: View {
         self.musicBrainzService = musicBrainzService
         self.durationLoader = durationLoader
         self.onApply = onApply
-
+        
         let first = tracks.first
         _albumQuery = State(initialValue: first?.album == "Unknown Album" ? "" : (first?.album ?? ""))
         _artistQuery = State(initialValue: first?.artist == "Unknown Artist" ? "" : (first?.artist ?? ""))
         _yearQuery = State(initialValue: first?.year ?? "")
         _workingTracks = State(initialValue: tracks)
+        
+        refreshArtworkDefault()
     }
-
+    
     private var selectedCandidate: ScoredReleaseCandidate? {
         candidates.first { $0.id == selectedCandidateID }
     }
-
+    
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
                 .fixedSize(horizontal: false, vertical: true)
-
+            
             Divider()
-
+            
             HSplitView {
                 candidatesListPane
                     .frame(minWidth: 210, idealWidth: 240, maxWidth: 280)
                     .frame(maxHeight: .infinity)
-
+                
                 detailsAndTracksPane
                     .frame(minWidth: 740, maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
+            
             Divider()
-
+            
             footerBar
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -180,22 +199,22 @@ struct AlbumMatcherView: View {
             await runSearch()
         }
     }
-
+    
     private var searchHeader: some View {
         HStack(spacing: 12) {
             TextField("Album", text: $albumQuery)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { Task { await runSearch() } }
-
+            
             TextField("Artist", text: $artistQuery)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { Task { await runSearch() } }
-
+            
             TextField("Year", text: $yearQuery)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 80)
                 .onSubmit { Task { await runSearch() } }
-
+            
             Button {
                 Task { await runSearch() }
             } label: {
@@ -206,7 +225,7 @@ struct AlbumMatcherView: View {
         }
         .padding()
     }
-
+    
     private var candidatesListPane: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Matches (\(candidates.count))")
@@ -224,57 +243,65 @@ struct AlbumMatcherView: View {
                 )
                 .frame(maxHeight: .infinity)
             } else {
-                List(candidates, selection: $selectedCandidateID) { item in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(item.release.title)
-                                .font(.body.weight(.semibold))
+                ScrollViewReader { proxy in
+                    List(candidates, selection: $selectedCandidateID) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(item.release.title)
+                                    .font(.body.weight(.semibold))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(String(format: "%.1f", item.score))
+                                    .font(.caption.monospacedDigit().bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.quaternary, in: Capsule())
+                            }
+                            
+                            Text(item.release.artistSummary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                            Spacer()
-                            Text(String(format: "%.1f", item.score))
-                                .font(.caption.monospacedDigit().bold())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(.quaternary, in: Capsule())
-                        }
-                        
-                        Text(item.release.artistSummary)
-                            .font(.subheadline)
+                            
+                            HStack(spacing: 8) {
+                                if !item.release.releaseYear.isEmpty {
+                                    Text(item.release.releaseYear)
+                                }
+                                if let country = item.release.country {
+                                    Text(country)
+                                }
+                                Text("\(item.release.totalTrackCount) tracks")
+                            }
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        
-                        HStack(spacing: 8) {
-                            if !item.release.releaseYear.isEmpty {
-                                Text(item.release.releaseYear)
-                            }
-                            if let country = item.release.country {
-                                Text(country)
-                            }
-                            Text("\(item.release.totalTrackCount) tracks")
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                        .tag(item.id)
+                        .id(item.id)
                     }
-                    .padding(.vertical, 4)
-                    .tag(item.id)
+                    .frame(maxHeight: .infinity)
+                    .onChange(of: scrollTrigger) { _, _ in
+                        guard let targetID = scrollTargetID else { return }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(targetID, anchor: .top)
+                        }
+                    }
                 }
-                .frame(maxHeight: .infinity)
             }
         }
         .frame(maxHeight: .infinity)
         .onChange(of: selectedCandidateID) { _, _ in
             coverArtTask?.cancel()
-            if let release = selectedCandidate?.release {
-                coverArtTask = Task {
-                    await loadCoverArt(for: release)
-                }
-            } else {
-                coverArt = nil
-            }
+            coverArt = nil
             rebuildProposalsForSelection()
+            
+            guard let release = selectedCandidate?.release else { return }
+            coverArtTask = Task {
+                await loadCoverArt(for: release)
+            }
         }
     }
-
+    
     private var detailsAndTracksPane: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let candidate = selectedCandidate {
@@ -292,35 +319,45 @@ struct AlbumMatcherView: View {
         }
         .padding()
     }
-
+    
     private func releaseSummaryCard(_ release: MBRelease) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 coverArtView
                     .frame(width: 88, height: 88)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-
+                
                 if let art = coverArt {
                     Text("\(art.width)×\(art.height) \(art.isSquare ? "· Square" : "· Non-square")")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(art.isSquare ? Color.secondary : Color.orange)
                 }
-
+                if let size = inspectorState.existingArtworkSize {
+                    let minDim = min(size.width, size.height)
+                    let isLowRes = minDim < 500
+                    Label {
+                        Text("Current: \(Int(size.width))×\(Int(size.height))")
+                    } icon: {
+                        Image(systemName: isLowRes ? "exclamationmark.triangle.fill" : "photo")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(isLowRes ? .orange : .secondary)
+                }
                 Toggle("Update Artwork", isOn: $applyCoverArt)
                     .font(.caption)
             }
-
+            
             VStack(alignment: .leading, spacing: 4) {
                 Text(release.title)
                     .font(.title3.bold())
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-
+                
                 Text(release.artistSummary)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-
+                
                 HStack(spacing: 14) {
                     if !release.releaseYear.isEmpty {
                         Label(release.releaseYear, systemImage: "calendar")
@@ -331,15 +368,41 @@ struct AlbumMatcherView: View {
                     if let status = release.status {
                         Label(status, systemImage: "checkmark.seal")
                     }
-                    Label("MBID: \(release.id.prefix(8))…", systemImage: "number")
+                    Label("MBID: \(release.id)", systemImage: "number")
+                        .textSelection(.enabled)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
+
+                HStack(spacing: 8) {
+                    Toggle("Update Genre", isOn: $applyGenre)
+                        .font(.caption)
+                        .fixedSize()
+
+                    TextField("Genre", text: $editableGenre)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                        .disabled(!applyGenre)
+                }
+
+                
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Update Comment", isOn: $applyComment)
+                        .font(.caption)
+                    
+                    TextField("Comment / cover notes", text: $editableComment, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                        .lineLimit(2...4)
+                        .disabled(!applyComment)
+                }
             }
         }
     }
-
+    
     private var trackComparisonTable: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -352,7 +415,7 @@ struct AlbumMatcherView: View {
                     }
                 }
                 .font(.caption)
-
+                
                 Button("Clear All") {
                     for i in trackProposals.indices {
                         trackProposals[i].accepted = false
@@ -360,7 +423,7 @@ struct AlbumMatcherView: View {
                 }
                 .font(.caption)
             }
-
+            
             Table(trackProposals) {
                 TableColumn("Accept") { proposal in
                     if proposal.hasChange {
@@ -372,19 +435,19 @@ struct AlbumMatcherView: View {
                     }
                 }
                 .width(56)
-
+                
                 TableColumn("#") { proposal in
                     Text(proposal.trackNumberLabel)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 .width(42)
-
+                
                 TableColumn("Current Title") { proposal in
                     Text(proposal.currentTitle)
                         .lineLimit(1)
                 }
-
+                
                 TableColumn("MusicBrainz Title") { proposal in
                     Text(proposal.proposedTitle)
                         .foregroundStyle(proposal.hasChange ? .primary : .secondary)
@@ -397,7 +460,7 @@ struct AlbumMatcherView: View {
                         .foregroundStyle(.secondary)
                 }
                 .width(72)
-
+                
                 TableColumn("MusicBrainz") { proposal in
                     Text(formatDuration(milliseconds: proposal.mbDurationMs))
                         .font(.caption.monospacedDigit())
@@ -445,6 +508,8 @@ struct AlbumMatcherView: View {
             }
         }
     }
+    
+    
     private func formatDuration(seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite, seconds >= 0 else { return "–" }
         let totalSeconds = Int(seconds.rounded())
@@ -456,7 +521,7 @@ struct AlbumMatcherView: View {
         }
         return String(format: "%d:%02d", minutes, secs)
     }
-
+    
     private func formatDuration(milliseconds: Int?) -> String {
         guard let ms = milliseconds, ms > 0 else { return "–" }
         return formatDuration(seconds: TimeInterval(ms) / 1000.0)
@@ -471,13 +536,13 @@ struct AlbumMatcherView: View {
             Text(statusMessage)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-
+            
             Spacer()
-
+            
             Button("Cancel") {
                 dismiss()
             }
-
+            
             Button("Apply Selected") {
                 guard let candidate = selectedCandidate else { return }
                 let acceptedMap = Dictionary(
@@ -500,7 +565,7 @@ struct AlbumMatcherView: View {
         }
         .padding()
     }
-
+    
     private func binding(for id: TrackItem.ID) -> Binding<Bool> {
         Binding(
             get: { trackProposals.first { $0.id == id }?.accepted ?? false },
@@ -511,11 +576,11 @@ struct AlbumMatcherView: View {
             }
         )
     }
-
+    
     private func loadMissingDurationsIfNeeded() async {
         let missing = workingTracks.filter { $0.durationMs == nil }
         guard !missing.isEmpty else { return }
-
+        
         statusMessage = "Reading durations for \(missing.count) tracks…"
         let loaded = await durationLoader.durationsByID(for: missing)
         for index in workingTracks.indices {
@@ -525,38 +590,46 @@ struct AlbumMatcherView: View {
             }
         }
     }
-
+    
     private func loadCoverArt(for release: MBRelease) async {
         coverArt = nil
         isLoadingCoverArt = true
         defer { isLoadingCoverArt = false }
-
+        
         guard let data = await musicBrainzService.fetchCoverArt(
             releaseID: release.id,
             releaseGroupID: release.releaseGroup?.id
         ) else { return }
-
+        
         if Task.isCancelled { return }
-
+        
         let check = CoverArtCheck(data: data)
         if Task.isCancelled { return }
         coverArt = check
+    }
+    
+    private func refreshArtworkDefault() {
+        let hasArtwork = workingTracks.contains { data in
+            guard let bytes = data.artworkData else { return false }
+            return !bytes.isEmpty
+        }
+        shouldUpdateArtwork = !hasArtwork
     }
     
     private func runSearch() async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
-
+        
         await loadMissingDurationsIfNeeded()
-
+        
         statusMessage = "Searching MusicBrainz…"
         do {
             let rawReleases = try await musicBrainzService.searchReleases(
                 album: albumQuery,
                 artist: artistQuery.isEmpty ? nil : artistQuery
             )
-
+            
             let inputs = workingTracks.map {
                 TrackDurationInput(
                     id: $0.id,
@@ -566,7 +639,7 @@ struct AlbumMatcherView: View {
                     trackNumber: $0.trackNumber.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
                 )
             }
-
+            
             // Score all candidates and sort descending
             let rankedMatches = matcher.rankSearchCandidates(
                 for: inputs,
@@ -575,7 +648,7 @@ struct AlbumMatcherView: View {
                 queryYear: yearQuery,
                 in: rawReleases
             )
-
+            
             var scored: [ScoredReleaseCandidate] = rankedMatches.map { match in
                 ScoredReleaseCandidate(
                     id: match.release.id,
@@ -584,12 +657,14 @@ struct AlbumMatcherView: View {
                     matchedTitles: match.matchedTitles
                 )
             }
-
+            
             scored.sort { $0.score > $1.score }
             candidates = scored
             selectedCandidateID = scored.first?.id
             rebuildProposalsForSelection()
             statusMessage = scored.isEmpty ? "No matches found." : "Found \(scored.count) candidates."
+            
+            
         } catch {
             errorMessage = error.localizedDescription
             candidates = []
@@ -597,34 +672,47 @@ struct AlbumMatcherView: View {
             statusMessage = "Search failed."
         }
     }
-
+    
     
     
     
     private func rebuildProposalsForSelection() {
         detailLoadTask?.cancel()
-
+        
         guard let candidate = selectedCandidate else {
             trackProposals = []
             return
         }
-
+        
         if !candidate.matchedTitles.isEmpty || !candidate.extraReleaseTracks.isEmpty {
             applyProposals(from: candidate)
             return
         }
-
+        
         let candidateID = candidate.id
         isLoadingDetails = true
-
+        
         detailLoadTask = Task {
             do {
-                let fullRelease = try await musicBrainzService.fetchReleaseDetails(releaseID: candidateID)
+                var fullRelease = try await musicBrainzService.fetchReleaseDetails(releaseID: candidateID)
                 try Task.checkCancellation()
 
+                let needsGenres = fullRelease.genres?.isEmpty ?? true
+
+                if let rgID = fullRelease.releaseGroup?.id,
+                   let rg = try await releaseGroupIfNeeded(id: rgID) {
+                    if needsGenres {
+                        fullRelease.genres = rg.genres
+                    }
+                    fullRelease.annotation = try await wikiSummaryIfNeeded(for: rgID, relations: rg.relations)
+                }
+                
+                
+                
+                
                 let inputs = makeTrackDurationInputs()
                 let matcher = ReleaseMatcher()
-
+                
                 guard let fullMatch = matcher.matchFullRelease(
                     fullRelease,
                     for: inputs,
@@ -639,23 +727,25 @@ struct AlbumMatcherView: View {
                     }
                     return
                 }
-
+                
                 let matchedTitleSet = Set(fullMatch.matchedTitles.values.map { $0.title.lowercased() })
+                
                 let mediaList = fullMatch.release.media ?? fullRelease.media ?? []
+                
                 let extras: [ExtraReleaseTrack] = mediaList.enumerated().flatMap { discIdx, medium in
                     (medium.tracks ?? []).enumerated().compactMap { trackIdx, mbTrack in
                         let rawTitle = mbTrack.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let title = rawTitle.isEmpty
-                            ? (mbTrack.recording?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                            : rawTitle
+                        ? (mbTrack.recording?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        : rawTitle
                         guard !title.isEmpty, !matchedTitleSet.contains(title.lowercased()) else {
                             return nil
                         }
-
+                        
                         let num = mbTrack.number ?? "\(trackIdx + 1)"
                         let label = mediaList.count > 1 ? "\(discIdx + 1).\(num)" : num
                         let ms = mbTrack.length ?? mbTrack.recording?.length
-
+                        
                         return ExtraReleaseTrack(
                             trackNumberLabel: label,
                             title: title,
@@ -663,9 +753,9 @@ struct AlbumMatcherView: View {
                         )
                     }
                 }
-
+                
                 try Task.checkCancellation()
-
+                
                 await MainActor.run {
                     let updated = ScoredReleaseCandidate(
                         id: candidateID,
@@ -681,7 +771,20 @@ struct AlbumMatcherView: View {
                         applyProposals(from: updated)
                     }
                     isLoadingDetails = false
+                    
+                    candidates.sort { $0.score > $1.score }
+                    
+                    if selectedCandidateID == candidateID {
+                        focusCandidateInList(candidateID)
+                        applyProposals(from: updated)
+                    }
                 }
+                editableGenre = fullRelease.formattedGenres ?? ""
+                applyGenre = !editableGenre.isEmpty
+                
+                editableComment = fullRelease.cleanedAnnotation ?? ""
+                applyComment = !editableComment.isEmpty
+                
             } catch is CancellationError {
                 // Superseded by a newer selection
             } catch {
@@ -693,6 +796,13 @@ struct AlbumMatcherView: View {
             }
         }
     }
+    
+    private func focusCandidateInList(_ id: ScoredReleaseCandidate.ID?) {
+        guard let id else { return }
+        scrollTargetID = id
+        scrollTrigger += 1
+    }
+    
     private func parseLeadingInt(_ raw: String?) -> Int? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
@@ -701,7 +811,7 @@ struct AlbumMatcherView: View {
         let digits = raw.prefix { $0.isNumber }
         return Int(digits)
     }
-
+    
     private func makeTrackDurationInputs() -> [TrackDurationInput] {
         workingTracks.map { track in
             TrackDurationInput(
@@ -721,14 +831,14 @@ struct AlbumMatcherView: View {
             let proposed = matchInfo?.title ?? current
             let hasDiff = !proposed.isEmpty && proposed != current
             let numLabel = track.trackNumber.map { "\($0)" } ?? "\(idx + 1)"
-
+            
             let localMs = localDurationsMs[track.id] ?? track.durationMs
             let deltaMs = matchInfo?.durationDeltaMs
             let mbMs: Int? = {
                 guard let localMs, let deltaMs else { return nil }
                 return max(0, localMs + deltaMs)
             }()
-
+            
             return TrackTitleProposal(
                 id: track.id,
                 isExtraReleaseTrack: false,
@@ -741,7 +851,7 @@ struct AlbumMatcherView: View {
                 accepted: hasDiff
             )
         }
-
+        
         // Append extra tracks present on the MusicBrainz release but missing locally
         for extra in candidate.extraReleaseTracks { // or unmatched MB tracks
             proposals.append(
@@ -758,7 +868,145 @@ struct AlbumMatcherView: View {
                 )
             )
         }
-
+        
         trackProposals = proposals
     }
+    
+    @MainActor
+    private final class ReleaseGroupCache {
+        private var lookups: [String: MBReleaseGroupLookup?] = [:]
+        private var summaries: [String: String?] = [:]
+
+        func lookup(for id: String) -> (hit: Bool, value: MBReleaseGroupLookup?) {
+            guard let entry = lookups[id] else { return (false, nil) }
+            return (true, entry)
+        }
+
+        func storeLookup(_ value: MBReleaseGroupLookup?, for id: String) {
+            lookups[id] = value
+        }
+
+        func summary(for id: String) -> (hit: Bool, value: String?) {
+            guard let entry = summaries[id] else { return (false, nil) }
+            return (true, entry)
+        }
+
+        func storeSummary(_ value: String?, for id: String) {
+            summaries[id] = value
+        }
+
+        func removeAll() {
+            lookups.removeAll()
+            summaries.removeAll()
+        }
+    }
+    
+    
+    private func releaseGroupIfNeeded(id rgID: String?) async throws -> MBReleaseGroupLookup? {
+        guard let rgID, !rgID.isEmpty else { return nil }
+
+        let cached = await MainActor.run { releaseGroupCache.lookup(for: rgID) }
+        if cached.hit {
+            return cached.value
+        }
+
+        try Task.checkCancellation()
+        let fetched = try? await musicBrainzService.fetchReleaseGroup(releaseGroupID: rgID)
+        try Task.checkCancellation()
+
+        await MainActor.run {
+            releaseGroupCache.storeLookup(fetched, for: rgID)
+        }
+        return fetched
+    }
+
+    private func wikiSummaryIfNeeded(for rgID: String?, relations: [MBRelation]?) async throws -> String? {
+        guard let rgID, !rgID.isEmpty else { return nil }
+
+        let cached = await MainActor.run { releaseGroupCache.summary(for: rgID) }
+        if cached.hit {
+            return cached.value
+        }
+
+        var resolvedSummary: String?
+        if let target = wikiTarget(from: relations) {
+            try Task.checkCancellation()
+            switch target {
+            case .wikipediaTitle(let title):
+                resolvedSummary = await musicBrainzService.fetchWikipediaSummary(pageTitle: title)
+            case .wikidataID(let qid):
+                if let title = await musicBrainzService.fetchWikidataEnglishTitle(qid: qid) {
+                    try Task.checkCancellation()
+                    resolvedSummary = await musicBrainzService.fetchWikipediaSummary(pageTitle: title)
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+        await MainActor.run {
+            releaseGroupCache.storeSummary(resolvedSummary, for: rgID)
+        }
+        return resolvedSummary
+    }
+    ///*****************
+    /// Wikipedia Stuff
+    ///****************
+    
+    struct WikipediaSummary: Decodable {
+        let title: String
+        let description: String? // e.g., "1973 studio album by Pink Floyd"
+        let extract: String?     // Full lead paragraph(s) in plain text
+    }
+    
+    
+    
+    private func wikiTarget(from relations: [MBRelation]?) -> WikiTarget? {
+        guard let relations else { return nil }
+        
+        var fallbackWikidataID: String?
+        
+        for relation in relations {
+            guard let rawURL = relation.url?.resource,
+                  let url = URL(string: rawURL) else {
+                continue
+            }
+            
+            let host = url.host()?.lowercased() ?? ""
+            
+            // Prefer English Wikipedia first
+            if relation.type == "wikipedia" || host.hasSuffix("wikipedia.org") {
+                if host == "en.wikipedia.org" || host.hasSuffix(".wikipedia.org") {
+                    if let title = wikipediaPageTitle(from: url), host == "en.wikipedia.org" {
+                        return .wikipediaTitle(title)
+                    }
+                }
+            }
+            
+            // Keep Wikidata Q-ID as a fallback
+            if fallbackWikidataID == nil,
+               (relation.type == "wikidata" || host.contains("wikidata.org")) {
+                let lastSegment = url.lastPathComponent
+                if lastSegment.hasPrefix("Q"), lastSegment.dropFirst().allSatisfy(\.isNumber) {
+                    fallbackWikidataID = lastSegment
+                }
+            }
+        }
+        
+        if let qid = fallbackWikidataID {
+            return .wikidataID(qid)
+        }
+        return nil
+    }
+    
+    private func wikipediaPageTitle(from url: URL) -> String? {
+        // Handles URLs like https://en.wikipedia.org/wiki/The_Dark_Side_of_the_Moon
+        let parts = url.pathComponents
+        guard let wikiIndex = parts.firstIndex(of: "wiki"),
+              parts.indices.contains(wikiIndex + 1) else {
+            return nil
+        }
+        return parts[wikiIndex + 1].removingPercentEncoding ?? parts[wikiIndex + 1]
+    }
+
+    
 }

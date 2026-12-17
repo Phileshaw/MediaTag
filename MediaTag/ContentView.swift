@@ -109,9 +109,14 @@ struct ContentView: View {
     @State private var saveErrorMessage: String?
     
     @StateObject private var patternStore = TagPatternStore()
+    
     @State private var showingTagRenamer = false
     @State private var showingBookInfo = false
     @State private var showingAlbumMatcher = false
+    @State private var showingExportSheet = false
+   
+
+    
     
     private var sortedTracks: [TrackItem] {
         tracks.sorted(using: sortOrder)
@@ -134,6 +139,9 @@ struct ContentView: View {
     private let tagStore = MediaTagStore()
     
     private let musicBrainzService = MusicBrainzService()
+    private let lyricsService = LyricsService()
+    
+    @Environment(InspectorState.self) private var inspectorState
     
     var body: some View {
         
@@ -232,6 +240,16 @@ struct ContentView: View {
                     }
                     
                     toolbarButton(
+                        id: "export",
+                        title: "Export",
+                        systemImage: "square.and.arrow.up",
+                        disabled: tracks.isEmpty,
+                        help: "Configure export format, fields, and optional lyrics lookup"
+                    ) {
+                        showingExportSheet = true
+                    }
+                    
+                    toolbarButton(
                         id: "save",
                         title: "Save Changes",
                         systemImage: "square.and.arrow.down",
@@ -303,6 +321,15 @@ struct ContentView: View {
 
             .sheet(isPresented: $showingAlbumMatcher, content: albumMatcherSheetView)
             
+            
+            .sheet(isPresented: $showingExportSheet) {
+                let targetTracks = selectedTracks.isEmpty ? tracks : selectedTracks
+                ExportOptionsView(
+                    tracks: targetTracks,
+                    lyricsService: lyricsService
+                )
+            }
+            
             .sheet(isPresented: $showingTagRenamer) {
                 let currentOrder = sortedTracks.map(\.id)
                 TagRenamerSheet(
@@ -346,6 +373,7 @@ struct ContentView: View {
                 lastActionSummary: $lastActionSummary,
                 onRecordEdit: recordTrackEdit
             )
+            .environment(inspectorState)
         }
         
  
@@ -554,6 +582,7 @@ struct ContentView: View {
         ) { result in
             applyAlbumMatchResult(result, to: targetTracks)
         }
+        .environment(inspectorState)
     }
     
     private var fileList: some View {
@@ -690,7 +719,7 @@ struct ContentView: View {
         for fileURL in audioURLs {
             let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
             let meta = tagStore.readMetadata(from: fileURL)
-            //let durationMs = await durationLoader.durationMs(for: fileURL)
+            let durationMs = await durationLoader.durationMs(for: fileURL)
             
             newItems.append(
                 TrackItem(
@@ -708,7 +737,7 @@ struct ContentView: View {
                     discTotal: meta.discTotal,
                     artworkData: meta.artworkData,
                     fileName: fileURL.lastPathComponent,
-                    durationMs: nil
+                    durationMs: durationMs
                 )
             )
         }
@@ -1022,31 +1051,59 @@ struct ContentView: View {
     
     private func applyAlbumMatchResult(_ result: AlbumMatchResult, to targetTracks: [TrackItem]) {
         let targetIDs = Set(targetTracks.map(\.id))
-        let summary = "Match Album: \(result.release.title)"
+        var summary = "Match Album: \(result.release.title)"
+        
+        let resizedArtworkData: Data? = {
+            guard let rawArt = result.coverArtData,
+                  !rawArt.isEmpty,
+                  let image = NSImage(data: rawArt) else {
+                return nil
+            }
+            return ArtworkProcessor.squareJPEGData(from: image, dimension: 500)
+        }()
 
         recordTrackEdit(summary: summary) { workingTracks in
+            var updatedCount = 0
             for index in workingTracks.indices where targetIDs.contains(workingTracks[index].id) {
                 let trackID = workingTracks[index].id
+                
+                var didChange = false
 
                 if let newTitle = result.acceptedTitles[trackID], newTitle != workingTracks[index].title {
                     workingTracks[index].title = newTitle
+                    didChange = true
                 }
 
-                if !result.release.title.isEmpty {
+                if !result.release.title.isEmpty, workingTracks[index].album != result.release.title {
                     workingTracks[index].album = result.release.title
-                }
-                if !result.release.artistSummary.isEmpty {
-                    workingTracks[index].albumArtist = result.release.artistSummary
-                }
-                if !result.release.releaseYear.isEmpty {
-                    workingTracks[index].year = result.release.releaseYear
+                    didChange = true
                 }
 
-                if let artData = result.coverArtData {
+                if !result.release.artistSummary.isEmpty, workingTracks[index].albumArtist != result.release.artistSummary {
+                    workingTracks[index].albumArtist = result.release.artistSummary
+                    didChange = true
+                }
+
+                if !result.release.releaseYear.isEmpty, workingTracks[index].year != result.release.releaseYear {
+                    workingTracks[index].year = result.release.releaseYear
+                    didChange = true
+                }
+
+                if let artData = resizedArtworkData, workingTracks[index].artworkData != artData {
                     workingTracks[index].artworkData = artData
+                    didChange = true
+                }
+
+                if didChange {
+                    workingTracks[index].isDirty = true
+                    updatedCount += 1
                 }
             }
+            summary = updatedCount == 1
+                ? "Apply album metadata to 1 track"
+                : "Apply album metadata to \(updatedCount) tracks"
         }
+        
     }
 }
 

@@ -64,6 +64,12 @@ struct TrackItem: Identifiable, Hashable {
     var sortFileName: String { fileName ?? "" }
 
     var durationMs: Int?
+    
+    nonisolated var durationSeconds: Int? {
+        guard let durationMs, durationMs > 0 else { return nil }
+        return Int((Double(durationMs) / 1000.0).rounded())
+    }
+    
 
 }
 

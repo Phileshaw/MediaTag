@@ -18,7 +18,10 @@ enum TagPatternEvaluator {
     }
 
     static func previewValues(for track: TrackItem, index: Int) -> [String: String] {
-        [
+
+        let baseName = track.url.deletingPathExtension().lastPathComponent
+
+        return [
             "%title": track.title ?? "",
             "%artist": track.artist ?? "",
             "%album": track.album ?? "",
@@ -28,7 +31,7 @@ enum TagPatternEvaluator {
             "%track": track.trackNumber ?? "\(index + 1)",
             "%disc": track.discNumber.map(String.init) ?? "1",
             "%comment": track.comment ?? "",
-            "%filename": track.fileName ?? "",
+            "%filename": baseName,
             "%renumber": track.trackNumber ?? "01"
         ]
     }

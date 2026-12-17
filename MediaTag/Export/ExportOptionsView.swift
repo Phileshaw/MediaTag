@@ -1,0 +1,146 @@
+//
+//  ExportOptionsView.swift
+//  MediaTag
+//
+//  Created by Phil on 17/12/2026.
+//
+
+import Foundation
+import SwiftUI
+
+
+import UniformTypeIdentifiers
+
+
+
+
+
+enum ExportFormat: String, CaseIterable, Identifiable {
+    case csv
+    case html
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .csv: "CSV"
+        case .html: "HTML"
+        }
+    }
+
+    var contentType: UTType {
+        switch self {
+        case .csv: .commaSeparatedText
+        case .html: .html
+        }
+    }
+
+    var fileExtension: String {
+        rawValue
+    }
+}
+
+struct ExportOptionsView: View {
+    let tracks: [TrackItem]
+    let lyricsService: LyricsService
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var format: ExportFormat = .html
+    @State private var includeArtwork = true
+    @State private var includeComment = true
+    @State private var includeLyrics = false
+    @State private var showingLyricsFinder = false
+    @State private var lyricsByID: [TrackItem.ID: String] = [:]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Format") {
+                    Picker("Export as", selection: $format) {
+                        ForEach(ExportFormat.allCases, id: \.self) { fmt in
+                            Text(fmt.label).tag(fmt)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("Fields") {
+                    Toggle("Include Album Artwork", isOn: $includeArtwork)
+                    Toggle("Include Comments", isOn: $includeComment)
+                    Toggle("Include Lyrics", isOn: $includeLyrics)
+
+                    if includeLyrics {
+                        HStack {
+                            let foundCount = tracks.filter { !(lyricsByID[$0.id]?.isEmpty ?? true) }.count
+                            Text("\(foundCount) of \(tracks.count) tracks have lyrics ready")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Find Lyrics…") {
+                                showingLyricsFinder = true
+                            }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Export Library")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Export…") {
+                        runExport()
+                        dismiss()
+                    }
+                }
+            }
+            .sheet(isPresented: $showingLyricsFinder) {
+                LyricsFinderView(
+                    tracks: tracks,
+                    lyricsService: lyricsService,
+                    initialLyrics: lyricsByID
+                ) { updatedLyrics in
+                    lyricsByID = updatedLyrics
+                }
+            }
+        }
+        .frame(minWidth: 420, minHeight: 280)
+    }
+
+    private func runExport() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [format.contentType]
+        panel.nameFieldStringValue = "MediaTag-Export.\(format.fileExtension)"
+        
+        var options = ExportFieldOptions()
+        options.includeArtwork = includeArtwork
+        options.includeComment = includeComment
+        options.includeLyrics = includeLyrics
+        let album = AlbumExportMetadata.from(tracks: tracks)
+        
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let lyrics = includeLyrics ? lyricsByID : [:]
+        let output: String = switch format {
+        case .csv:
+            LibraryExporter.exportCSV(
+                tracks: tracks,
+                options: options,
+                lyricsByID: lyrics
+            )
+        case .html:
+            
+            LibraryExporter.exportHTML(
+                album: album,
+                tracks: tracks,
+                options: options,
+                lyricsByID: lyrics
+            )
+        }
+
+        try? output.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
