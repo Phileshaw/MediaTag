@@ -25,6 +25,10 @@ struct SelectOnClickTextField: View {
     var body: some View {
         TextField(title, text: $text)
             .focused($isFocused)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(isFocused ? 0.14 : 0.08))
+            )
             .onChange(of: isFocused) { _, focused in
                 removeMonitor()
                 hasSelectedOnEntry = false

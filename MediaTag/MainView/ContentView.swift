@@ -114,9 +114,7 @@ struct ContentView: View {
     @State private var showingBookInfo = false
     @State private var showingAlbumMatcher = false
     @State private var showingExportSheet = false
-   
-
-    
+ 
     
     private var sortedTracks: [TrackItem] {
         tracks.sorted(using: sortOrder)
@@ -130,6 +128,14 @@ struct ContentView: View {
         tracks.contains { $0.isDirty }
     }
     
+    private var previewTrack: TrackItem? {
+        guard let firstID = selectedIDs.first else { return nil }
+        if selectedIDs.count == 1 {
+            return tracks.first { $0.id == firstID }
+        }
+        return tracks.first { selectedIDs.contains($0.id) }
+    }
+    
     var urlStore: IncomingURLStore
     
     @State private var debugAlertTitle = ""
@@ -141,6 +147,9 @@ struct ContentView: View {
     private let musicBrainzService = MusicBrainzService()
     private let lyricsService = LyricsService()
     
+    
+    @State private var previewPlayer = AudioPreviewPlayer()
+    
     @Environment(InspectorState.self) private var inspectorState
     
     var body: some View {
@@ -148,9 +157,11 @@ struct ContentView: View {
         
         NavigationSplitView {
             VStack(spacing: 0) {
+                
                 dropBar
                 Divider()
                 fileList
+               
             }
             .navigationSplitViewColumnWidth(min: 280, ideal: 360)
             .overlay {
@@ -162,38 +173,94 @@ struct ContentView: View {
                 handleDrop(providers: providers)
             }
             
-            
+
             .toolbar {
-                ToolbarItemGroup(placement: .automatic) {
+                ToolbarItemGroup(placement: .primaryAction) {
                     toolbarButton(
-                            id: "open",
-                            title: "Open Files",
-                            systemImage: "folder.badge.plus",
-                            help: "Open audio files or folders (⌘O)",
-                            action: openFiles
-                        )
+                        id: "open",
+                        title: "Open Files",
+                        systemImage: "folder.badge.plus",
+                        help: "Open audio files or folders (⌘O)",
+                        action: openFiles
+                    )
                     
                     toolbarButton(
-                            id: "undo",
-                            title: "Undo",
-                            systemImage: "arrow.uturn.backward",
-                            disabled: !history.canUndo,
-                            help: "Undo last operation change (⌘Z)",
-                            action: undoTrackEdit
-                        )
-
-                        toolbarButton(
-                            id: "redo",
-                            title: "Redo",
-                            systemImage: "arrow.uturn.forward",
-                            disabled: !history.canRedo,
-                            help: "Redo operation (⌘Y)",
-                            action: redoTrackEdit
-                        )
+                        id: "export",
+                        title: "Export",
+                        systemImage: "square.and.arrow.up",
+                        disabled: tracks.isEmpty,
+                        help: "Configure export format, fields, and optional lyrics lookup"
+                    ) {
+                        showingExportSheet = true
+                    }
+                    
+                    toolbarButton(
+                        id: "save",
+                        title: "Save Changes",
+                        systemImage: "square.and.arrow.down",
+                        prominent: true,
+                        disabled: isSaving || !tracks.contains(where: \.isDirty),
+                        help: "Save the tag changes to disk - this cannot be undone",
+                        action: performSave
+                    )
+                    
+                    toolbarButton(
+                        id: "remove-selected",
+                        title: "Remove Selected",
+                        systemImage: "trash",
+                        disabled: selectedTracks.isEmpty,
+                        help: "Remove selected tracks from the list"
+                    ) {
+                        removeSelectedTracks()
+                    }
+                    
+                    toolbarButton(
+                        id: "remove-all",
+                        title: "Remove All",
+                        systemImage: "trash.slash",
+                        disabled: tracks.isEmpty,
+                        help: "Remove all tracks from the list"
+                    ) {
+                        clearAllTracks()
+                    }
+                    
+                    
+                    toolbarButton(
+                        id: "space",
+                        title: "Space",
+                        systemImage: "guidepoint.vertical",
+                        disabled: true,
+                        help: ""
+                    ) {
+                        clearAllTracks()
+                    }
+                    .hidden()
                 }
-
-
-                ToolbarItemGroup(placement: .automatic) {
+                
+                
+                
+                ToolbarItemGroup(placement: .primaryAction) {
+                    
+                    
+                    
+                    toolbarButton(
+                        id: "undo",
+                        title: "Undo",
+                        systemImage: "arrow.uturn.backward",
+                        disabled: !history.canUndo,
+                        help: "Undo last operation change (⌘Z)",
+                        action: undoTrackEdit
+                    )
+                    
+                    toolbarButton(
+                        id: "redo",
+                        title: "Redo",
+                        systemImage: "arrow.uturn.forward",
+                        disabled: !history.canRedo,
+                        help: "Redo operation (⌘Y)",
+                        action: redoTrackEdit
+                    )
+                    
                     toolbarButton(
                         id: "renumber",
                         title: "Track Numbers",
@@ -208,7 +275,7 @@ struct ContentView: View {
                         )
                         showingRenumberSheet = true
                     }
-
+                    
                     toolbarButton(
                         id: "format-tags",
                         title: "Format Tags",
@@ -238,51 +305,18 @@ struct ContentView: View {
                     ) {
                         showingAlbumMatcher = true
                     }
-                    
-                    toolbarButton(
-                        id: "export",
-                        title: "Export",
-                        systemImage: "square.and.arrow.up",
-                        disabled: tracks.isEmpty,
-                        help: "Configure export format, fields, and optional lyrics lookup"
-                    ) {
-                        showingExportSheet = true
-                    }
-                    
-                    toolbarButton(
-                        id: "save",
-                        title: "Save Changes",
-                        systemImage: "square.and.arrow.down",
-                        prominent: true,
-                        disabled: isSaving || !tracks.contains(where: \.isDirty),
-                        help: "Save the tag changes to disk - this cannot be undone",
-                        action: performSave
-                    )
+                }
+            }
+            
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    PlaybackBarView(player: previewPlayer)
                 }
                 
-                ToolbarItemGroup(placement: .automatic) {
-                    toolbarButton(
-                        id: "remove-selected",
-                        title: "Remove Selected",
-                        systemImage: "trash",
-                        disabled: selectedTracks.isEmpty,
-                        help: "Remove selected tracks from the list"
-                    ) {
-                        removeSelectedTracks()
-                    }
-
-                    toolbarButton(
-                        id: "remove-all",
-                        title: "Remove All",
-                        systemImage: "trash.slash",
-                        disabled: tracks.isEmpty,
-                        help: "Remove all tracks from the list"
-                    ) {
-                        clearAllTracks()
-                    }
-                }
-
             }
+            
+            
             .alert("Save Failed", isPresented: Binding(
                 get: { saveErrorMessage != nil },
                 set: { if !$0 { saveErrorMessage = nil } }
@@ -292,6 +326,7 @@ struct ContentView: View {
                 Text(saveErrorMessage ?? "An unknown error occurred while saving tags.")
             }
             
+
             .sheet(isPresented: $showingRenumberSheet) {
                 TrackRenumberSheet(
                     startNumber: $startTrackNumber,
@@ -323,9 +358,8 @@ struct ContentView: View {
             
             
             .sheet(isPresented: $showingExportSheet) {
-                let targetTracks = selectedTracks.isEmpty ? tracks : selectedTracks
                 ExportOptionsView(
-                    tracks: targetTracks,
+                    tracks: exportTracks(),
                     lyricsService: lyricsService
                 )
             }
@@ -390,6 +424,12 @@ struct ContentView: View {
         
     }
     
+    private func exportTracks() -> [TrackItem] {
+        let ordered = sortedTracks
+        guard !selectedIDs.isEmpty else { return ordered }
+        let selected = selectedIDs
+        return ordered.filter { selected.contains($0.id) }
+    }
     
     @State private var hoveredToolbarItem: String?
 
@@ -428,6 +468,17 @@ struct ContentView: View {
         }
     }
     
+    struct ToolbarGroupGapContent: ToolbarContent {
+        var body: some ToolbarContent {
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.fixed) //
+            } else {
+                ToolbarItem(id: "group-gap") {
+                    Spacer() //
+                }
+            }
+        }
+    }
     
     private func drainPendingURLs() {
         guard !urlStore.pendingURLs.isEmpty else { return }
@@ -587,6 +638,14 @@ struct ContentView: View {
     
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
+            TableColumn("Play") { track in
+                TrackPlayButton(
+                    url: track.url,
+                    queue: sortedTracks.compactMap(\.url),
+                    player: previewPlayer
+                )
+            }
+            .width(44)
             TableColumn("Filename", value: \.sortFileName) { track in
                 Text(track.fileName ?? "")
                     .lineLimit(1)
@@ -650,6 +709,41 @@ struct ContentView: View {
             }
         } primaryAction: { clickedIDs in
             // Optional double-click action if needed
+        }
+        .onChange(of: sortedTracks.map(\.url)) { _, newQueue in
+            previewPlayer.setQueue(newQueue, startingAt: previewPlayer.playingURL)
+        }
+    }
+    
+
+
+    struct TrackPlayButton: View {
+        let url: URL?
+        let queue: [URL]
+        @Bindable var player: AudioPreviewPlayer
+
+        private var isPlayingThisTrack: Bool {
+            guard let url else { return false }
+            return player.playingURL == url && player.isPlaying
+        }
+
+        var body: some View {
+            Button {
+                guard let url else { return }
+                if isPlayingThisTrack {
+                    player.stop()
+                } else {
+                    let effectiveQueue = queue.isEmpty ? [url] : queue
+                    player.play(url: url, in: effectiveQueue)
+                }
+            } label: {
+                Image(systemName: isPlayingThisTrack ? "stop.fill" : "play.fill")
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(url == nil)
+            .help(isPlayingThisTrack ? "Stop playback" : "Play track")
         }
     }
     
@@ -771,6 +865,9 @@ struct ContentView: View {
         if extensions == ["flac"] {
             return items.count == 1 ? "FLAC" : "FLACs"
         }
+        if extensions == ["m4a"] {
+            return items.count == 1 ? "M4A" : "M4As"
+        }
         return items.count == 1 ? "audio file" : "audio files"
     }
     
@@ -801,7 +898,7 @@ struct ContentView: View {
         selectedIDs.subtract(ids)
     }
     
-    private static let supportedExtensions: Set<String> = ["mp3", "flac"]
+    private static let supportedExtensions: Set<String> = ["mp3", "flac","m4a"]
 
     private func collectAudioURLs(from url: URL) -> [URL] {
         var isDir: ObjCBool = false
@@ -890,7 +987,7 @@ struct ContentView: View {
                 await Task.yield()
             }
             
-            
+            /*
             for i in tracks.indices {
                 let awSize = tracks[i].artworkData?.count ?? 0
                 let awHash = tracks[i].artworkData?.hashValue ?? 0
@@ -898,7 +995,7 @@ struct ContentView: View {
                 let stage = "save"
                 print("stage: " + stage + " file: " + file + " artwork size: \(awSize)  hash: \(awHash)")
             }
-            
+            */
             isSaving = false
             saveErrorMessage = saveErrors.first?.message
             lastActionSummary = saveErrors.isEmpty
@@ -1093,7 +1190,19 @@ struct ContentView: View {
                     workingTracks[index].artworkData = artData
                     didChange = true
                 }
+                if let genre = result.release.formattedGenres?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !genre.isEmpty,
+                   workingTracks[index].genre != genre {
+                    workingTracks[index].genre = genre
+                    didChange = true
+                }
 
+                if let comment = result.release.cleanedAnnotation?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !comment.isEmpty,
+                   workingTracks[index].comment != comment {
+                    workingTracks[index].comment = comment
+                    didChange = true
+                }
                 if didChange {
                     workingTracks[index].isDirty = true
                     updatedCount += 1

@@ -14,6 +14,12 @@ extension UTType {
     }
 }
 
+extension UTType {
+    static var m4a: UTType {
+        UTType(filenameExtension: "m4a", conformingTo: .audio) ?? .audio
+    }
+}
+
 extension Notification.Name {
     static let openAudioFiles = Notification.Name("MediaTag.openAudioFiles")
 }
@@ -46,7 +52,7 @@ struct MediaTagApp: App {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.mp3, .flac, .audio, .folder]
+        panel.allowedContentTypes = [.mp3, .flac, .m4a, .audio, .folder]
 
         guard panel.runModal() == .OK else { return }
 

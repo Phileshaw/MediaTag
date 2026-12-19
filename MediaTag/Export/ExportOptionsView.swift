@@ -43,16 +43,17 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 struct ExportOptionsView: View {
     let tracks: [TrackItem]
     let lyricsService: LyricsService
-
+    
     @Environment(\.dismiss) private var dismiss
-
+    
     @State private var format: ExportFormat = .html
     @State private var includeArtwork = true
     @State private var includeComment = true
     @State private var includeLyrics = false
+    @State private var includeTracklist = false
     @State private var showingLyricsFinder = false
     @State private var lyricsByID: [TrackItem.ID: String] = [:]
-
+    
     var body: some View {
         NavigationStack {
             Form {
@@ -64,12 +65,13 @@ struct ExportOptionsView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-
+                
                 Section("Fields") {
                     Toggle("Include Album Artwork", isOn: $includeArtwork)
                     Toggle("Include Comments", isOn: $includeComment)
+                    Toggle("Include Tracklist", isOn: $includeTracklist)
                     Toggle("Include Lyrics", isOn: $includeLyrics)
-
+                    
                     if includeLyrics {
                         HStack {
                             let foundCount = tracks.filter { !(lyricsByID[$0.id]?.isEmpty ?? true) }.count
@@ -109,20 +111,28 @@ struct ExportOptionsView: View {
         }
         .frame(minWidth: 420, minHeight: 280)
     }
-
+    
     private func runExport() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.contentType]
-        panel.nameFieldStringValue = "MediaTag-Export.\(format.fileExtension)"
+        
+        let album = AlbumExportMetadata.from(tracks: tracks)
+        let artist = sanitizeFilenameComponent(album.albumArtist) ?? "Unknown Artist"
+        let albumTitle = sanitizeFilenameComponent(album.title) ?? "Unknown Album"
+        
+        panel.nameFieldStringValue = "\(artist)-\(albumTitle)-Details"
+        if let sourceDirectory = tracks.first?.url.deletingLastPathComponent() {
+            panel.directoryURL = sourceDirectory
+        }
         
         var options = ExportFieldOptions()
         options.includeArtwork = includeArtwork
         options.includeComment = includeComment
         options.includeLyrics = includeLyrics
-        let album = AlbumExportMetadata.from(tracks: tracks)
+        options.includeTracklist = includeTracklist
         
         guard panel.runModal() == .OK, let url = panel.url else { return }
-
+        
         let lyrics = includeLyrics ? lyricsByID : [:]
         let output: String = switch format {
         case .csv:
@@ -132,7 +142,6 @@ struct ExportOptionsView: View {
                 lyricsByID: lyrics
             )
         case .html:
-            
             LibraryExporter.exportHTML(
                 album: album,
                 tracks: tracks,
@@ -140,7 +149,16 @@ struct ExportOptionsView: View {
                 lyricsByID: lyrics
             )
         }
-
+        
         try? output.write(to: url, atomically: true, encoding: .utf8)
     }
+    
+    private func sanitizeFilenameComponent(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let cleaned = trimmed.components(separatedBy: invalid).joined(separator: "_")
+        return cleaned.isEmpty ? nil : cleaned
+    }
+    
 }

@@ -41,6 +41,7 @@ struct ExportFieldOptions: Sendable {
     var includeArtwork = true
     var includeDuration = true
     var includeLyrics = true
+    var includeTracklist = true
 }
 
 
@@ -51,33 +52,60 @@ enum LibraryExporter {
         options: ExportFieldOptions,
         lyricsByID: [TrackItem.ID: String]
     ) -> String {
-        var headers = ["Track", "Title", "Artist", "Album", "Duration"]
-        if options.includeAlbumArtist { headers.append("Album Artist") }
-        if options.includeYear { headers.append("Year") }
-        if options.includeGenre { headers.append("Genre") }
-        if options.includeComment { headers.append("Comment") }
-        if options.includeLyrics { headers.append("Lyrics") }
 
-        var rows = [headers.map(csvEscape).joined(separator: ",")]
+      
+        if options.includeTracklist{
+            var headers = ["Track", "Title", "Artist", "Album", "Duration"]
+            if options.includeAlbumArtist { headers.append("Album Artist") }
+            if options.includeYear { headers.append("Year") }
+            if options.includeGenre { headers.append("Genre") }
+            if options.includeComment { headers.append("Comment") }
+            if options.includeLyrics { headers.append("Lyrics") }
 
-        for (index, track) in tracks.enumerated() {
+            var rows = [headers.map(csvEscape).joined(separator: ",")]
+            for (index, track) in tracks.enumerated() {
+                var cols = [
+                    track.trackNumber == nil ? "\(index + 1)" : track.formattedTrackNumber,
+                    track.title ?? "",
+                    track.artist ?? "",
+                    track.album ?? "",
+                    formatDuration(track.durationSeconds)
+                ]
+                if options.includeAlbumArtist { cols.append(track.albumArtist ?? "") }
+                if options.includeYear { cols.append(track.year ?? "") }
+                if options.includeGenre { cols.append(track.genre ?? "") }
+                if options.includeComment { cols.append(track.comment ?? "") }
+                if options.includeLyrics { cols.append(lyricsByID[track.id] ?? "") }
+                
+                rows.append(cols.map(csvEscape).joined(separator: ","))
+            }
+            return rows.joined(separator: "\n")
+        } else {
+            var headers = ["Artist", "Album"]
+            if options.includeAlbumArtist { headers.append("Album Artist") }
+            if options.includeYear { headers.append("Year") }
+            if options.includeGenre { headers.append("Genre") }
+            if options.includeComment { headers.append("Comment") }
+            
+
+            var rows = [headers.map(csvEscape).joined(separator: ",")]
+            
             var cols = [
-                track.trackNumber == nil ? "\(index + 1)" : track.formattedTrackNumber,
-                track.title ?? "",
-                track.artist ?? "",
-                track.album ?? "",
-                formatDuration(track.durationSeconds)
+                tracks.first?.artist ?? "",
+                tracks.first?.album ?? ""
+                
             ]
-            if options.includeAlbumArtist { cols.append(track.albumArtist ?? "") }
-            if options.includeYear { cols.append(track.year ?? "") }
-            if options.includeGenre { cols.append(track.genre ?? "") }
-            if options.includeComment { cols.append(track.comment ?? "") }
-            if options.includeLyrics { cols.append(lyricsByID[track.id] ?? "") }
-
+            if options.includeAlbumArtist { cols.append(tracks.first?.albumArtist ?? "") }
+            if options.includeYear { cols.append(tracks.first?.year ?? "") }
+            if options.includeGenre { cols.append(tracks.first?.genre ?? "") }
+            if options.includeComment { cols.append(tracks.first?.comment ?? "") }
+            
             rows.append(cols.map(csvEscape).joined(separator: ","))
+            return rows.joined(separator: "\n")
+            
         }
 
-        return rows.joined(separator: "\n")
+        
     }
 
     @MainActor
@@ -140,35 +168,36 @@ enum LibraryExporter {
             html += "      <div class=\"album-comment\">\(htmlEscape(comment))</div>\n"
         }
         html += "    </div>\n  </header>\n"
-        
-        for (index, track) in tracks.enumerated() {
-            let num = track.trackNumber ?? "\(index + 1)"
-            let title = track.title ?? track.fileName ?? "Untitled"
-            let durationText = options.includeDuration ? formatDuration(track.durationSeconds) : ""
-            
-            let trackArtist = track.artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let differsFromAlbumArtist: Bool = {
-                guard !trackArtist.isEmpty else { return false }
-                guard let albumArtist = effectiveAlbumArtist, !albumArtist.isEmpty else { return true }
-                return trackArtist.caseInsensitiveCompare(albumArtist) != .orderedSame
-            }()
-            
-            html += "  <section class=\"track\">\n    <div class=\"track-head\">\n"
-            html += "      <h2>\(htmlEscape(num)). \(htmlEscape(title))</h2>\n"
-            if !durationText.isEmpty {
-                html += "      <span>\(htmlEscape(durationText))</span>\n"
+        if options.includeTracklist{
+            for (index, track) in tracks.enumerated() {
+                let num = track.trackNumber ?? "\(index + 1)"
+                let title = track.title ?? track.fileName ?? "Untitled"
+                let durationText = options.includeDuration ? formatDuration(track.durationSeconds) : ""
+                
+                let trackArtist = track.artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let differsFromAlbumArtist: Bool = {
+                    guard !trackArtist.isEmpty else { return false }
+                    guard let albumArtist = effectiveAlbumArtist, !albumArtist.isEmpty else { return true }
+                    return trackArtist.caseInsensitiveCompare(albumArtist) != .orderedSame
+                }()
+                
+                html += "  <section class=\"track\">\n    <div class=\"track-head\">\n"
+                html += "      <h2>\(htmlEscape(num)). \(htmlEscape(title))</h2>\n"
+                if !durationText.isEmpty {
+                    html += "      <span>\(htmlEscape(durationText))</span>\n"
+                }
+                html += "    </div>\n"
+                
+                if differsFromAlbumArtist {
+                    html += "    <div class=\"track-meta\">Artist: \(htmlEscape(trackArtist))</div>\n"
+                }
+                
+                if options.includeLyrics, let lyrics = lyricsByID[track.id], !lyrics.isEmpty {
+                    html += "    <pre>\(htmlEscape(lyrics))</pre>\n"
+                }
+                
+                html += "  </section>\n"
             }
-            html += "    </div>\n"
-            
-            if differsFromAlbumArtist {
-                html += "    <div class=\"track-meta\">Artist: \(htmlEscape(trackArtist))</div>\n"
-            }
-            
-            if options.includeLyrics, let lyrics = lyricsByID[track.id], !lyrics.isEmpty {
-                html += "    <pre>\(htmlEscape(lyrics))</pre>\n"
-            }
-            
-            html += "  </section>\n"
         }
         
         html += "</body>\n</html>"

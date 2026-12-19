@@ -46,6 +46,9 @@ struct InspectorPane: View {
     
     @State private var dirtyFields: Set<EditableTrackField> = []
     
+    //let previewPlayer: AudioPreviewPlayer
+    
+    
     @Environment(InspectorState.self) private var inspectorState
     
     private var selectedTracks: [TrackItem] {
@@ -118,7 +121,9 @@ struct InspectorPane: View {
     }
     
     var body: some View {
+        
         Form {
+
             Section("Selection") {
                 LabeledContent("Selected Files") {
                     Text("\(selectedTracks.count)")
@@ -324,6 +329,9 @@ struct InspectorPane: View {
             reloadDrafts()
         }
     }
+    
+
+    
     
     private func updateExistingArtworkSize() {
         if let image = displayedArtworkImage {

@@ -10,13 +10,17 @@ import Foundation
 final class MediaTagStore {
     private let mp3Service: ID3TagService
     private let flacService: TagLibTagService
+    private let m4aService: TagLibTagService
 
     init(
         mp3Service: ID3TagService = ID3TagService(),
-        flacService: TagLibTagService = TagLibTagService()
+        flacService: TagLibTagService = TagLibTagService(),
+        m4aService: TagLibTagService = TagLibTagService()
     ) {
         self.mp3Service = mp3Service
         self.flacService = flacService
+        self.m4aService = m4aService
+        
     }
 
     func service(for url: URL) throws -> AudioTagService {
@@ -25,6 +29,8 @@ final class MediaTagStore {
             return mp3Service
         case "flac":
             return flacService
+        case "m4a":
+            return m4aService
         default:
             throw CocoaError(.fileReadUnsupportedScheme)
         }
@@ -36,6 +42,8 @@ final class MediaTagStore {
             return mp3Service.readMetadata(from: url)
         case "flac":
             return flacService.readMetadata(from: url)
+        case "m4a":
+            return m4aService.readMetadata(from: url)
         default:
             return ParsedTagMetadata()
         }
@@ -80,6 +88,8 @@ final class MediaTagStore {
                 _ = try mp3Service.saveChanges(tracks: &single, onProgress: nil)
             case "flac":
                 try flacService.writeTrack(tempTrack, toFileAt: tempURL)
+            case "m4a":
+                try m4aService.writeTrack(tempTrack, toFileAt: tempURL)
             default:
                 throw CocoaError(.fileReadUnsupportedScheme)
             }
