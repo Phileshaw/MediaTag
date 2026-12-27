@@ -4,12 +4,21 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  TagLibSwift-backed AudioTagService for reading and writing Vorbis/MP4
+//  metadata and cover art on FLAC and M4A files.
+//
 
 import Foundation
 import TagLibSwift 
 
+// MARK: - TagLib Tag Service
+
 struct TagLibTagService: AudioTagService {
 
+    // MARK: - Batch Saving
+
+    /// Stages each file in temp storage, writes updated tags there, then overwrites
+    /// the target file in place via FileHandle to avoid partial corruption.
     func saveChanges(
         tracks: inout [TrackItem],
         onProgress: ((Int, Int, [TrackItem]) -> Void)?
@@ -52,6 +61,8 @@ struct TagLibTagService: AudioTagService {
         return savedCount
     }
     
+    // MARK: - Reading Metadata
+
     func readMetadata(from url: URL) -> ParsedTagMetadata {
         guard let file = AudioFile(path: url.path), file.isValid else {
             return ParsedTagMetadata()
@@ -108,6 +119,9 @@ struct TagLibTagService: AudioTagService {
         )
     }
 
+    // MARK: - Single-Track Writing
+
+    /// Runs TagLib writes off the main actor via a detached task.
     func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
         let targetTrack = track
         try await Task.detached(priority: .userInitiated) {

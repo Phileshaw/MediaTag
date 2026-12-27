@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 15/12/2026.
 //
+//  Rate-limited HTTP client and Decodable DTOs for MusicBrainz release/group
+//  lookups, Cover Art Archive downloads, and Wikipedia/Wikidata summary fetches.
+//
 
 import Foundation
+
+// MARK: - MusicBrainz Response Models
 
 struct MBArtistCredit: Decodable, Sendable {
     let name: String
@@ -155,6 +160,8 @@ private struct MBReleaseSearchResponse: nonisolated Decodable, Sendable {
 }
 
 
+// MARK: - Errors & Wiki Target
+
 enum MusicBrainzError: Error, LocalizedError {
     case invalidURL
     case httpStatus(Int)
@@ -180,6 +187,9 @@ enum WikiTarget: Sendable {
     case wikidataID(String)
 }
 
+// MARK: - MusicBrainz API Client
+
+/// Serializes API calls inside an actor to enforce MusicBrainz's ~1 req/sec rate limit.
 actor MusicBrainzService {
     private let session: URLSession
     private let userAgent: String
@@ -307,6 +317,9 @@ actor MusicBrainzService {
         return nil
     }
     
+    // MARK: - Rate Limiting & Retry
+
+    /// Enforces `minimumRequestInterval` between consecutive MusicBrainz calls and retries 503 responses.
     private func performRequest(url: URL) async throws -> Data {
         let retryDelays: [Duration?] = [.milliseconds(100), .milliseconds(100), .milliseconds(300), .milliseconds(300), .milliseconds(500), nil]
         
@@ -353,6 +366,8 @@ actor MusicBrainzService {
     }
     
     
+    // MARK: - Wikipedia / Wikidata Summaries
+
     struct WikipediaSummary: Decodable {
         let title: String
         let description: String? // e.g., "1973 studio album by Pink Floyd"

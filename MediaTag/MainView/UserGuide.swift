@@ -4,10 +4,13 @@
 //
 //  Created by Phil on 08/12/2026.
 //
+//  Read-only help view displayed in the standalone "MediaTag User Guide" window.
+//
 
 
 import SwiftUI
 
+// MARK: - User Guide View
 
 struct UserGuideView: View {
     var body: some View {

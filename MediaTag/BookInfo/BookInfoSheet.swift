@@ -4,8 +4,14 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  Sheet for searching Open Library for audiobook metadata, selecting which
+//  fields/subjects to apply, and padding rectangular book covers onto a square
+//  canvas colored from the cover's dominant tone.
+//
 
 import SwiftUI
+
+// MARK: - Book Lookup Sheet
 
 struct BookInfoSheet: View {
     let initialAuthor: String
@@ -319,6 +325,8 @@ struct BookInfoSheet: View {
         .padding(.vertical, 12)
     }
 
+    // MARK: - Network Loading
+
     private func runSearch() async {
         errorMessage = nil
         isSearching = true
@@ -407,6 +415,9 @@ struct BookInfoSheet: View {
     
 
 
+    // MARK: - Square Cover Canvas
+
+    /// Centers a rectangular book cover on a square JPEG filled with its alpha-weighted average color.
     enum CoverCanvasProcessor {
         static func squareJPEGData(
             from image: NSImage,

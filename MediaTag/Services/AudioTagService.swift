@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  Defines the AudioTagService protocol shared by format-specific tag backends
+//  and TagTextHelper utilities for trimming, slash-pair parsing, and MIME detection.
+//
 
 import Foundation
 import AppKit
+
+// MARK: - Tag Service Protocol
 
 protocol AudioTagService {
     func readMetadata(from url: URL) -> ParsedTagMetadata
@@ -16,6 +21,8 @@ protocol AudioTagService {
         onProgress: ((Int, Int, [TrackItem]) -> Void)?
     ) throws -> Int
 }
+
+// MARK: - Shared Tag Formatting Helpers
 
 enum TagTextHelper {
     nonisolated static func nonEmptyTrimmed(_ value: String?) -> String? {

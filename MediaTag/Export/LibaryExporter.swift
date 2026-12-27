@@ -4,9 +4,13 @@
 //
 //  Created by Phil on 17/12/2026.
 //
+//  Formats tracklists and optional album headers, artwork, and lyrics as CSV
+//  or print-friendly self-contained HTML with proper escaping.
+//
 
 import Foundation
 
+// MARK: - Export Models
 
 struct AlbumExportMetadata: Sendable {
     var title: String?
@@ -44,6 +48,8 @@ struct ExportFieldOptions: Sendable {
     var includeTracklist = true
 }
 
+
+// MARK: - CSV & HTML Formatters
 
 enum LibraryExporter {
     

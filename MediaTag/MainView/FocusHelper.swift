@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 12/12/2026.
 //
+//  Text input wrappers that select their entire contents on initial click-focus,
+//  making it faster to overwrite existing tag values or "<varies>" placeholders.
+//
 
 import SwiftUI
 import AppKit
+
+// MARK: - Select-On-Click TextField
 
 struct SelectOnClickTextField: View {
     
@@ -34,6 +39,9 @@ struct SelectOnClickTextField: View {
                 hasSelectedOnEntry = false
                 guard focused else { return }
                 
+                // Focus changes on mouse-down, before AppKit places the caret on mouse-up
+                // (which would wipe out an immediate selectAll). Wait for the matching
+                // leftMouseUp and dispatch selectAll asynchronously so AppKit finishes first.
                 mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { event in
                     DispatchQueue.main.async {
                         guard isFocused, !hasSelectedOnEntry else { return }
@@ -59,6 +67,9 @@ struct SelectOnClickTextField: View {
     }
 }
 
+// MARK: - Select-On-Click TextEditor
+
+/// Multi-line counterpart to SelectOnClickTextField using the same deferred mouse-up select-all pattern.
 struct SelectOnClickTextEditor: View {
     @Binding var text: String
 

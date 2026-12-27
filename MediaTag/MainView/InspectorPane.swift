@@ -4,17 +4,23 @@
 //
 //  Created by Phil on 30/11/2026.
 //
+//  Right-hand grouped inspector form for viewing and batch-editing metadata
+//  and embedded artwork for the selected tracks.
+//
 
 import SwiftUI
 import UniformTypeIdentifiers
 import AppKit
 
+// MARK: - Editable Fields
 
 enum EditableTrackField: Hashable {
     case title, artist, album, discNumber, trackNumber, albumArtist, genre, year, comment
 }
 
 
+
+// MARK: - Inspector Pane
 
 struct InspectorPane: View {
     @Binding var tracks: [TrackItem]
@@ -28,6 +34,7 @@ struct InspectorPane: View {
     private let pngPasteboardType = NSPasteboard.PasteboardType(UTType.png.identifier)
     
 
+    // Buffered draft values; only fields recorded in `dirtyFields` are committed on Apply.
     @State private var titleDraft = ""
     @State private var artistDraft = ""
     @State private var albumDraft = ""
@@ -55,6 +62,8 @@ struct InspectorPane: View {
         tracks.filter { selectedIDs.contains($0.id) }
     }
     
+    /// Lightweight projection of editable text fields used to detect external changes
+    /// (e.g. Undo/Redo, Tag Renamer, Book Info, Album Matcher) and refresh drafts.
     private struct InspectedTrackSnapshot: Equatable {
         let id: TrackItem.ID
         let title: String?
@@ -120,6 +129,8 @@ struct InspectorPane: View {
         }
     }
     
+    // MARK: - Form Body
+
     var body: some View {
         
         Form {
@@ -242,6 +253,7 @@ struct InspectorPane: View {
                         .disabled(displayedArtworkImage == nil)
                     }
                     
+                    // Reset any unsaved artwork drop/paste when the track selection changes.
                     .onChange(of: selectedIDs) { _, _ in
                         stagedArtworkData = nil
                         stagedArtworkPreview = nil
@@ -333,6 +345,8 @@ struct InspectorPane: View {
 
     
     
+    // MARK: - Artwork State
+
     private func updateExistingArtworkSize() {
         if let image = displayedArtworkImage {
             inspectorState.existingArtworkSize = ArtworkProcessor.pixelSize(of: image)
@@ -367,6 +381,9 @@ struct InspectorPane: View {
     }
     
     
+    // MARK: - Draft Synchronization
+
+    /// Wraps a draft binding so any user edit automatically marks `field` as dirty for Apply.
     private func draftBinding(
         _ value: Binding<String>,
         field: EditableTrackField
@@ -396,6 +413,7 @@ struct InspectorPane: View {
         updateExistingArtworkSize()
     }
     
+    /// Returns the shared trimmed value across selected tracks, or "<varies>" if they differ.
     private func resolvedString(
         for tracks: [TrackItem],
         value: (TrackItem) -> String?
@@ -423,6 +441,10 @@ struct InspectorPane: View {
     }
     
     
+    // MARK: - Committing Edits
+
+    /// Commits only dirty fields (skipping any still showing "<varies>") and staged artwork
+    /// as a single undoable edit across all selected tracks.
     private func applyInspectorEdits() {
         guard !dirtyFields.isEmpty || stagedArtworkData != nil else { return }
         let hasArtwork = stagedArtworkData != nil
@@ -519,6 +541,8 @@ struct InspectorPane: View {
     }
     
     
+    // MARK: - Artwork File & Pasteboard Actions
+
     private func isImageFileURL(_ url: URL) -> Bool {
         guard url.isFileURL,
               let type = UTType(filenameExtension: url.pathExtension) else {
@@ -574,6 +598,7 @@ struct InspectorPane: View {
         }
     }
     
+    /// Writes both JPEG and TIFF representations so receiving apps can pick their preferred format.
     @MainActor
     private func copyArtworkToPasteboard() {
         let sourceArtworkData = selectedTracks.first?.artworkData ?? stagedArtworkData
@@ -600,6 +625,7 @@ struct InspectorPane: View {
 
     }
 
+    /// Checks Finder file URLs first, then raw JPEG/PNG bytes (avoiding re-encoding), then generic NSImage.
     @MainActor
     private func pasteArtworkFromPasteboard() {
         let pb = NSPasteboard.general

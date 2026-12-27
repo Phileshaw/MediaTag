@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 18/12/2026.
 //
+//  Persistent bottom transport bar displaying the active track, scrubbable
+//  playback progress, transport buttons, and volume control.
+//
 
 import SwiftUI
+
+// MARK: - Playback Bar View
 
 struct PlaybackBarView: View {
     @Bindable var player: GaplessAudioPreviewPlayer
@@ -19,6 +24,7 @@ struct PlaybackBarView: View {
     @State private var isScrubbing = false
     @State private var scrubPosition: Double = 0
     
+    /// Optional closures and availability flags let callers override default player behavior.
     init(
         player: GaplessAudioPreviewPlayer,
         onPrevious: (() -> Void)? = nil,
@@ -59,10 +65,13 @@ struct PlaybackBarView: View {
                 HStack(spacing: 8) {
                     Text(formatTime(player.currentTime))
                     Slider(
+                        // While dragging, show local scrubPosition instead of player.currentTime so the
+                        // polling timer doesn't fight the thumb; commit seek only on release.
                         value: Binding(
                             get: { isScrubbing ? scrubPosition : player.currentTime },
                             set: { scrubPosition = $0 }
                         ),
+                        // Clamp upper bound above zero to avoid an invalid 0...0 Slider range when idle.
                         in: 0...max(player.duration, 0.01),
                         onEditingChanged: { editing in
                             isScrubbing = editing
@@ -82,6 +91,7 @@ struct PlaybackBarView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(.bar)
+        // Poll playback time every 200 ms only while playing; task cancels automatically on pause/stop.
         .task(id: player.isPlaying) {
             guard player.isPlaying else { return }
             while !Task.isCancelled {
@@ -90,6 +100,8 @@ struct PlaybackBarView: View {
             }
         }
     }
+
+    // MARK: - Subviews & Helpers
 
     private var transportButtons: some View {
         HStack(spacing: 6) {

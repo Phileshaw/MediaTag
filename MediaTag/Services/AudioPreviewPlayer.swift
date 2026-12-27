@@ -4,10 +4,16 @@
 //
 //  Created by Phil on 18/12/2026.
 //
+//  Simpler AVAudioPlayer-based preview player with playlist navigation,
+//  volume clamping, seek, and security-scoped URL management.
+//  (Superseded in ContentView by GaplessAudioPreviewPlayer.)
+//
 
 import AVFoundation
 import Foundation
 import Observation
+
+// MARK: - Audio Preview Player
 
 @MainActor
 @Observable
@@ -23,6 +29,7 @@ final class AudioPreviewPlayer: NSObject, AVAudioPlayerDelegate {
 
     private var playlist: [URL] = []
     private var currentIndex: Int?
+    // Distinguishes user/switch-initiated stops from natural end-of-track callbacks.
     private var manualStop = false
 
     var onTrackChanged: ((URL?) -> Void)?
@@ -59,6 +66,8 @@ final class AudioPreviewPlayer: NSObject, AVAudioPlayerDelegate {
         guard let idx = currentIndex else { return false }
         return idx + 1 < playlist.count
     }
+
+    // MARK: - Playback & Queue Controls
 
     func seek(to time: TimeInterval) {
         guard let player else { return }
@@ -141,6 +150,8 @@ final class AudioPreviewPlayer: NSObject, AVAudioPlayerDelegate {
         releaseScopedAccess()
         onTrackChanged?(nil)
     }
+
+    // MARK: - Delegate & Internals
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in

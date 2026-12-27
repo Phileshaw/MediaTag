@@ -4,6 +4,9 @@
 //
 //  Created by Phil on 17/12/2026.
 //
+//  Sheet for configuring CSV/HTML export options, optionally launching
+//  LyricsFinderView, and saving the generated file via NSSavePanel.
+//
 
 import Foundation
 import SwiftUI
@@ -11,9 +14,7 @@ import SwiftUI
 
 import UniformTypeIdentifiers
 
-
-
-
+// MARK: - Export Format
 
 enum ExportFormat: String, CaseIterable, Identifiable {
     case csv
@@ -39,6 +40,8 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         rawValue
     }
 }
+
+// MARK: - Export Options Sheet
 
 struct ExportOptionsView: View {
     let tracks: [TrackItem]

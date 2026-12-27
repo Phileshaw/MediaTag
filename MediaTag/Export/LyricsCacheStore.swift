@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 17/12/2026.
 //
+//  Persistent JSON cache actor for lyrics keyed by artist, album, and title
+//  under Application Support/MediaTag/lyrics-cache.json.
+//
 
 import Foundation
+
+// MARK: - Lyrics Cache Store
 
 actor LyricsCacheStore {
     private var entries: [String: String] = [:]

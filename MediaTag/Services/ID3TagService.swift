@@ -4,12 +4,18 @@
 //
 //  Created by Phil on 28/11/2026.
 //
+//  ID3TagEditor-backed AudioTagService for reading and writing ID3v2.2/v2.3/v2.4
+//  tags and cover art on MP3 files while preserving the existing tag version.
+//
 
 
 
 import Foundation
 import ID3TagEditor
 
+// MARK: - Tag Builder Abstraction
+
+/// Unifies common frame setters across ID3TagEditor's v2.2, v2.3, and v2.4 builders.
 private protocol TagBuilderCommon: AnyObject {
     @discardableResult func title(frame: ID3FrameWithStringContent) -> Self
     @discardableResult func artist(frame: ID3FrameWithStringContent) -> Self
@@ -36,6 +42,9 @@ extension ID32v2TagBuilder: TagBuilderV2 {}
 extension ID32v3TagBuilder: TagBuilderV2 {}
 extension ID32v4TagBuilder: TagBuilderV4 {}
 
+// MARK: - Parsed Metadata Model
+
+/// Format-agnostic metadata snapshot returned when reading MP3, FLAC, or M4A tags.
 struct ParsedTagMetadata {
     var title: String?
     var artist: String?
@@ -50,6 +59,8 @@ struct ParsedTagMetadata {
     var discTotal: Int?
     var artworkData: Data?
 }
+
+// MARK: - ID3 Tag Service
 
 struct ID3TagService: AudioTagService {
     private let editor = ID3TagEditor()
@@ -134,6 +145,8 @@ struct ID3TagService: AudioTagService {
         let failedCount: Int
     }
     
+    // MARK: - Saving
+
     func saveChanges(
         tracks: inout [TrackItem],
         onProgress: ((Int, Int, [TrackItem]) -> Void)?
@@ -190,6 +203,7 @@ struct ID3TagService: AudioTagService {
     }
 
     
+    /// Runs the ID3 file write off the main actor after rebuilding the tag on the caller's actor.
     func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
         //let clock = ContinuousClock()
         //let start = clock.now
@@ -212,6 +226,9 @@ struct ID3TagService: AudioTagService {
     }
     
     
+    // MARK: - Version-Specific Tag Builders
+
+    /// Rebuilds the tag using the file's existing ID3 version (defaulting to v2.3 when untagged).
     nonisolated private func buildUpdatedTag(from existing: ID3Tag?, using track: TrackItem) throws -> ID3Tag {
         switch existing?.properties.version {
         case .version2:

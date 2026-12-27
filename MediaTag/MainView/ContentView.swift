@@ -4,12 +4,16 @@
 //
 //  Created by Phil on 27/11/2026.
 //
+//  Main workspace view coordinating the track table, drag-and-drop/file ingestion,
+//  toolbar and modal sheets (Renumber, Tag Renamer, Book Info, Album Matcher, Export),
+//  bottom playback bar, right-hand inspector pane, rename-on-save, and undo/redo history.
+//
 
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-//private let tagService = ID3TagService()
+// MARK: - Supporting Types & Focused Menu Actions
 
 enum DropMode: String, CaseIterable, Identifiable {
     case replace = "Replace"
@@ -17,6 +21,7 @@ enum DropMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+// FocusedValue keys let menu bar commands in MediaTagApp target the active window.
 private struct SaveActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -90,6 +95,8 @@ extension FocusedValues {
 }
 
 
+// MARK: - Main Workspace View
+
 struct ContentView: View {
     @State private var tracks: [TrackItem] = []
     @State private var selectedIDs: Set<TrackItem.ID> = []
@@ -156,6 +163,8 @@ struct ContentView: View {
     
     @Environment(InspectorState.self) private var inspectorState
     
+    // MARK: - Main Layout & Sheets
+
     var body: some View {
         
         
@@ -229,6 +238,7 @@ struct ContentView: View {
                     }
                     
                     
+                    // Invisible placeholder used to create a visual gap between toolbar groups.
                     toolbarButton(
                         id: "space",
                         title: "Space",
@@ -428,6 +438,8 @@ struct ContentView: View {
         
     }
     
+    // MARK: - Toolbar & Drop Controls
+
     private func exportTracks() -> [TrackItem] {
         let ordered = sortedTracks
         guard !selectedIDs.isEmpty else { return ordered }
@@ -557,6 +569,8 @@ struct ContentView: View {
         .padding(10)
     }
     
+    /// Animated two-segment pill switch toggling Replace vs. Add drop behavior.
+    /// Uses `matchedGeometryEffect` for the sliding thumb and exposes a single accessibility toggle.
     private struct DropModePillSwitch: View {
         @Binding var mode: DropMode
 
@@ -615,6 +629,8 @@ struct ContentView: View {
         }
     }
     
+    // MARK: - Sheet Builders
+
     @ViewBuilder
     private func bookInfoSheetView() -> some View {
         let firstTrack = selectedTracks.first
@@ -640,6 +656,8 @@ struct ContentView: View {
         .environment(inspectorState)
     }
     
+    // MARK: - Track Table
+
     private var fileList: some View {
         Table(sortedTracks, selection: $selectedIDs, sortOrder: $sortOrder) {
             TableColumn("Play") { track in
@@ -770,6 +788,10 @@ struct ContentView: View {
             .allowsHitTesting(false)
     }
     
+    // MARK: - Drop Handling & File Ingestion
+
+    /// Bridges asynchronous `NSItemProvider.loadObject` callbacks via DispatchGroup + NSLock
+    /// so the entire dropped batch is ingested together on the main actor.
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         let urlProviders = providers.filter { $0.canLoadObject(ofClass: URL.self) }
         guard !urlProviders.isEmpty else { return false }
@@ -802,6 +824,8 @@ struct ContentView: View {
 
     private let durationLoader = AudioDurationLoader()
 
+    /// Expands folders, deduplicates URLs within the batch (and against existing tracks in Add mode),
+    /// reads tags + durations, applies display fallbacks, and records the load as one undoable edit.
     func ingestBatch(urls: [URL]) async {
         var seenBatchURLs = Set<URL>()
             var audioURLs: [URL] = []
@@ -877,6 +901,8 @@ struct ContentView: View {
         return items.count == 1 ? "audio file" : "audio files"
     }
     
+    // MARK: - List Removal & Directory Scanning
+
     private func removeSelectedTracks() {
         guard !selectedIDs.isEmpty else { return }
         let idsToRemove = selectedIDs
@@ -906,6 +932,7 @@ struct ContentView: View {
     
     private static let supportedExtensions: Set<String> = ["mp3", "flac","m4a"]
 
+    /// Recursively collects supported regular audio files (skipping hidden files), sorted naturally by name.
     private func collectAudioURLs(from url: URL) -> [URL] {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { return [] }
@@ -945,6 +972,11 @@ struct ContentView: View {
     }
     
     
+    // MARK: - Saving & File Renaming
+
+    /// Saves only dirty tracks: renames on disk before writing tags, records per-file errors
+    /// without aborting the rest of the batch, yields between tracks for UI progress updates,
+    /// and resets undo history after completion since disk writes cannot be undone.
     private func performSave() {
         guard !isSaving else { return }
         
@@ -1015,6 +1047,9 @@ struct ContentView: View {
         }
     }
     
+    /// Renames the underlying file when `track.fileName` differs from disk.
+    /// Steps through a temporary UUID name for case-only changes on case-insensitive volumes,
+    /// rolling back if the second move fails, and refuses to overwrite existing files.
     private func renameFileIfNeeded(for track: TrackItem) throws -> URL {
         let currentURL = track.url
         let currentName = currentURL.lastPathComponent
@@ -1060,6 +1095,8 @@ struct ContentView: View {
         }
     }
     
+    // MARK: - Tag Formatting & Undo/Redo
+
     private func handleApplyTagFormatSteps(_ steps: [TagFormatStep]) {
         let currentOrder = sortedTracks.map(\.id)
         recordTrackEdit(summary: "Formatted \(selectedIDs.count) tracks") { currentTracks in
@@ -1075,6 +1112,16 @@ struct ContentView: View {
     @State private var history = TrackHistory(maxSnapshots: 30)
     
     private func recordTrackEdit(summary: String, mutate: (inout [TrackItem]) -> Void) {
+        history.recordEdit(
+            summary: summary,
+            currentTracks: &tracks,
+            selectedIDs: selectedIDs,
+            lastActionSummary: &lastActionSummary,
+            mutate: mutate
+        )
+    }
+
+    private func recordTrackEdit(summary: String, mutate: (inout [TrackItem], inout String) -> Void) {
         history.recordEdit(
             summary: summary,
             currentTracks: &tracks,
@@ -1100,15 +1147,17 @@ struct ContentView: View {
         )
     }
     
+    // MARK: - External Metadata Application
+
+    /// Applies selected Open Library book fields and cover art to `selectedIDs` as one undoable edit.
     private func applyBookMetadata(
         _ candidate: BookCandidate,
         selection: BookFieldSelection,
         selectedIDs: Set<TrackItem.ID>
     ) {
         let yearString = candidate.firstPublishYear.map(String.init)
-        var summary = "Apply book metadata"
 
-        recordTrackEdit(summary: summary) { workingTracks in
+        recordTrackEdit(summary: "Apply book metadata") { workingTracks, summary in
             var updatedCount = 0
 
             for index in workingTracks.indices where selectedIDs.contains(workingTracks[index].id) {
@@ -1152,9 +1201,10 @@ struct ContentView: View {
         }
     }
     
+    /// Applies matched MusicBrainz release metadata, accepted track titles, and 500 px square artwork
+    /// across `targetTracks` as one undoable edit.
     private func applyAlbumMatchResult(_ result: AlbumMatchResult, to targetTracks: [TrackItem]) {
         let targetIDs = Set(targetTracks.map(\.id))
-        var summary = "Match Album: \(result.release.title)"
         
         let resizedArtworkData: Data? = {
             guard let rawArt = result.coverArtData,
@@ -1165,7 +1215,7 @@ struct ContentView: View {
             return ArtworkProcessor.squareJPEGData(from: image, dimension: 500)
         }()
 
-        recordTrackEdit(summary: summary) { workingTracks in
+        recordTrackEdit(summary: "Match Album: \(result.release.title)") { workingTracks, summary in
             var updatedCount = 0
             for index in workingTracks.indices where targetIDs.contains(workingTracks[index].id) {
                 let trackID = workingTracks[index].id

@@ -4,9 +4,13 @@
 //
 //  Created by Phil on 15/12/2026.
 //
+//  Sheet for searching MusicBrainz releases, scoring candidates by duration and
+//  metadata similarity, previewing cover art and track diffs, and applying matches.
+//
 
 import SwiftUI
 
+// MARK: - View Models
 
 struct ExtraReleaseTrack: Identifiable, Hashable {
     let id: UUID
@@ -94,6 +98,8 @@ struct AlbumMatchResult: Sendable {
 }
 
 
+
+// MARK: - Album Matcher Sheet
 
 struct AlbumMatcherView: View {
     let tracks: [TrackItem]
@@ -200,6 +206,8 @@ struct AlbumMatcherView: View {
         }
     }
     
+    // MARK: - Layout Subviews
+
     private var searchHeader: some View {
         HStack(spacing: 12) {
             TextField("Album", text: $albumQuery)
@@ -577,6 +585,8 @@ struct AlbumMatcherView: View {
         )
     }
     
+    // MARK: - Search & Detail Loading
+
     private func loadMissingDurationsIfNeeded() async {
         let missing = workingTracks.filter { $0.durationMs == nil }
         guard !missing.isEmpty else { return }
@@ -824,6 +834,7 @@ struct AlbumMatcherView: View {
         }
     }
     
+    /// Builds editable title proposals for local tracks and appends unmatched release tracks as read-only rows.
     private func applyProposals(from candidate: ScoredReleaseCandidate) {
         var proposals: [TrackTitleProposal] = workingTracks.enumerated().map { idx, track in
             let matchInfo = candidate.matchedTitles[track.id]
@@ -872,6 +883,9 @@ struct AlbumMatcherView: View {
         trackProposals = proposals
     }
     
+    // MARK: - Release Group Cache & Wikipedia Resolution
+
+    /// Caches release-group lookups and Wikipedia summaries per session (including negative nil hits).
     @MainActor
     private final class ReleaseGroupCache {
         private var lookups: [String: MBReleaseGroupLookup?] = [:]

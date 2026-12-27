@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 03/12/2026.
 //
+//  Data models for Tag Formatter tokens, function specs, multi-step rules,
+//  saved presets, and UserDefaults persistence via TagPatternStore.
+//
 
 import Foundation
 import Combine
+
+// MARK: - Fields & Function Specs
 
 enum TagField: String, CaseIterable, Identifiable, Codable {
     case title = "Title"
@@ -174,6 +179,8 @@ extension TagToken {
     ]
 }
 
+// MARK: - Steps & Presets
+
 struct TagFormatStep: Identifiable, Codable, Equatable {
     var id = UUID()
     var targetField: TagField = .title
@@ -246,6 +253,9 @@ struct TagFormatPreset: Identifiable, Codable, Equatable {
     }
 }
 
+// MARK: - Preset Persistence
+
+/// Stores up to 12 deduplicated recent/saved Tag Formatter workflows in UserDefaults.
 final class TagPatternStore: ObservableObject {
     @Published var history: [TagFormatPreset] = [] {
         didSet { save() }

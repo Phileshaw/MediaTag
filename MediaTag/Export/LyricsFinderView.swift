@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 17/12/2026.
 //
+//  Sheet for fetching lyrics from LRCLIB across the export tracklist and
+//  reviewing or manually editing each track's text before returning to Export.
+//
 import Foundation
 import SwiftUI
+
+// MARK: - Lyrics Finder Sheet
 
 private enum TrackLyricsStatus {
     case pending

@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  Format-routing facade that dispatches metadata reads and tag writes to
+//  ID3TagService (MP3) or TagLibTagService (FLAC, M4A).
+//
 
 import Foundation
+
+// MARK: - Tag Service Router
 
 final class MediaTagStore {
     private let mp3Service: ID3TagService
@@ -23,6 +28,9 @@ final class MediaTagStore {
         
     }
 
+    // MARK: - Routing
+
+    /// Selects the tag service matching the file's extension.
     func service(for url: URL) throws -> AudioTagService {
         switch url.pathExtension.lowercased() {
         case "mp3":
@@ -35,6 +43,8 @@ final class MediaTagStore {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
     }
+
+    // MARK: - Reading
 
     func readMetadata(from url: URL) -> ParsedTagMetadata {
         switch url.pathExtension.lowercased() {
@@ -49,10 +59,15 @@ final class MediaTagStore {
         }
     }
 
+    // MARK: - Saving
+
+    /// Writes a single track asynchronously via its format-specific service (used by ContentView.performSave).
     func saveSingleTrack(_ track: TrackItem) async throws -> TrackItem {
         try await service(for: track.url).saveSingleTrack(track)
     }
 
+    /// Batch-saves dirty tracks via copy -> write temp -> overwrite-in-place so
+    /// partial library write errors cannot corrupt the original file.
     func saveChanges(
         tracks: inout [TrackItem],
         onProgress: ((Int, Int, [TrackItem]) -> Void)?
@@ -68,6 +83,7 @@ final class MediaTagStore {
             let tempURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(UUID().uuidString)-\(targetURL.lastPathComponent)")
 
+            // Preserve security-scoped access and always clean up the scratch file.
             let didStartAccessing = targetURL.startAccessingSecurityScopedResource()
             defer {
                 if didStartAccessing {

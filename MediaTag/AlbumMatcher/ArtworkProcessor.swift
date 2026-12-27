@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 07/12/2026.
 //
+//  Image normalization helpers for resizing embedded artwork to JPEG
+//  (aspect-preserving or square-stretched) and inspecting pixel dimensions.
+//
 import SwiftUI
 import UniformTypeIdentifiers
 import ImageIO
+
+// MARK: - Artwork Processing
 
 enum ArtworkProcessor {
     static let maxWidth: CGFloat = 500
@@ -17,6 +22,7 @@ enum ArtworkProcessor {
         return prepareJPEGData(from: image)
     }
     
+    /// Scales `image` proportionally down to `maxWidth` and encodes it as JPEG.
     static func prepareJPEGData(from image: NSImage) -> Data? {
         let sourceSize = pixelSize(of: image)
         guard sourceSize.width > 0, sourceSize.height > 0 else { return nil }
@@ -63,6 +69,7 @@ enum ArtworkProcessor {
     }
     
     
+    /// Renders `image` into a square `dimension × dimension` sRGB JPEG via ImageIO.
     static func squareJPEGData(
             from image: NSImage,
             dimension: Int = 500,

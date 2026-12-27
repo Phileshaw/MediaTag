@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  HTTP client and DTOs for searching Open Library books, fetching work
+//  synopses/subjects, and picking a usable genre from subject tags.
+//
 
 import Foundation
 import SwiftUI
+
+// MARK: - Open Library Models
 
 struct BookCandidate: Identifiable, Hashable {
     let id: String
@@ -57,6 +62,8 @@ enum OpenLibraryError: LocalizedError {
         }
     }
 }
+
+// MARK: - Open Library Client
 
 actor OpenLibraryService {
     private let session: URLSession
@@ -189,6 +196,7 @@ actor OpenLibraryService {
         )
     }
     
+    /// Picks the first non-boilerplate Open Library subject (skipping `"--"` subheadings and library tags).
     nonisolated static func bestGenre(from subjects: [String]?) -> String? {
         guard let subjects else { return nil }
         let ignoredTerms = ["accessible book", "protected daisy", "in library", "bestseller", "large type", "reading level"]
@@ -203,6 +211,7 @@ actor OpenLibraryService {
     }
     
     
+    /// Open Library's `description` field may be either a plain JSON string or `{ "value": "..." }`.
     private enum FlexibleText: Decodable {
         case string(String)
         case object(TextValue)

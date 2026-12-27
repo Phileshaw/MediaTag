@@ -4,8 +4,12 @@
 //
 //  Created by Phil on 05/12/2026.
 //
+//  Snapshot-based undo/redo history for in-memory track list edits.
+//
 
 import Foundation
+
+// MARK: - Snapshot
 
 struct TrackSnapshot: Equatable {
     let tracks: [TrackItem]
@@ -13,11 +17,14 @@ struct TrackSnapshot: Equatable {
     let actionSummary: String
 }
 
+// MARK: - Undo / Redo Stack
+
 struct TrackHistory {
     private(set) var snapshots: [TrackSnapshot] = []
     private(set) var historyIndex: Int = 0
     let maxSnapshots: Int
 
+    /// Clamp to at least 2 so undo always has a baseline plus one edit.
     init(maxSnapshots: Int = 30) {
         self.maxSnapshots = max(2, maxSnapshots)
     }
@@ -30,6 +37,7 @@ struct TrackHistory {
         !snapshots.isEmpty && historyIndex + 1 < snapshots.count
     }
 
+    /// Lazily records the initial state before the first edit so undo has a baseline to restore.
     mutating func ensureBaseline(
         tracks: [TrackItem],
         selectedIDs: Set<TrackItem.ID>,
@@ -46,12 +54,32 @@ struct TrackHistory {
         historyIndex = 0
     }
 
+    /// Applies `mutate` to a copy of `currentTracks` and appends a snapshot only if something actually changed.
     mutating func recordEdit(
         summary: String,
         currentTracks: inout [TrackItem],
         selectedIDs: Set<TrackItem.ID>,
         lastActionSummary: inout String,
         mutate: (inout [TrackItem]) -> Void
+    ) {
+        recordEdit(
+            summary: summary,
+            currentTracks: &currentTracks,
+            selectedIDs: selectedIDs,
+            lastActionSummary: &lastActionSummary
+        ) { nextTracks, _ in
+            mutate(&nextTracks)
+        }
+    }
+
+    /// Variant that lets `mutate` refine `summary` (e.g. with the count of affected tracks)
+    /// before storing it in both `lastActionSummary` and the recorded snapshot.
+    mutating func recordEdit(
+        summary: String,
+        currentTracks: inout [TrackItem],
+        selectedIDs: Set<TrackItem.ID>,
+        lastActionSummary: inout String,
+        mutate: (inout [TrackItem], inout String) -> Void
     ) {
         ensureBaseline(
             tracks: currentTracks,
@@ -60,12 +88,14 @@ struct TrackHistory {
         )
 
         var nextTracks = currentTracks
-        mutate(&nextTracks)
+        var resolvedSummary = summary
+        mutate(&nextTracks, &resolvedSummary)
         guard nextTracks != currentTracks else { return }
 
         currentTracks = nextTracks
-        lastActionSummary = summary
+        lastActionSummary = resolvedSummary
 
+        // Discard any redo states ahead of the current pointer before branching with a new edit.
         if historyIndex + 1 < snapshots.count {
             snapshots.removeSubrange((historyIndex + 1)..<snapshots.count)
         }
@@ -74,10 +104,11 @@ struct TrackHistory {
             TrackSnapshot(
                 tracks: currentTracks,
                 selectedIDs: selectedIDs,
-                actionSummary: summary
+                actionSummary: resolvedSummary
             )
         )
 
+        // Trim oldest snapshots once the ring exceeds `maxSnapshots`.
         if snapshots.count > maxSnapshots {
             let overflow = snapshots.count - maxSnapshots
             snapshots.removeFirst(overflow)
@@ -112,6 +143,7 @@ struct TrackHistory {
         lastActionSummary = target.actionSummary
     }
 
+    /// Collapses history to the saved state because writes to disk cannot be undone.
     mutating func resetAfterSave(
         tracks: [TrackItem],
         selectedIDs: Set<TrackItem.ID>,

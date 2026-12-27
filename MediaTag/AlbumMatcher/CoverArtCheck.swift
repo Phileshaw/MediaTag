@@ -4,8 +4,12 @@
 //
 //  Created by Phil on 15/12/2026.
 //
+//  Decodes downloaded cover art bytes and records its pixel dimensions and squareness.
+//
 
 import AppKit
+
+// MARK: - Cover Art Inspection
 
 struct CoverArtCheck: Sendable {
     let data: Data

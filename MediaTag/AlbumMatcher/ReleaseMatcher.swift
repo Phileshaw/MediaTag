@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 15/12/2026.
 //
+//  Scores MusicBrainz releases against local tracks using track count, duration
+//  alignment, release year, and album/artist text similarity.
+//
 
 import Foundation
+
+// MARK: - Matching Models
 
 struct TrackDurationInput: Sendable {
     let id: TrackItem.ID
@@ -26,6 +31,8 @@ struct MatchedRelease: Sendable {
     let score: Double
     let matchedTitles: [TrackItem.ID: MatchedTrackTitle]
 }
+
+// MARK: - Release Matcher
 
 struct ReleaseMatcher: Sendable {
     let toleranceMs: Int
@@ -75,6 +82,8 @@ struct ReleaseMatcher: Sendable {
         let clamped = max(1.0, min(100.0, raw))
         return (clamped * 10).rounded() / 10
     }
+
+    // MARK: - Scoring
 
     private func score(
         release: MBRelease,

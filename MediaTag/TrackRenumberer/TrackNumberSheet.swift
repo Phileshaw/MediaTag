@@ -4,9 +4,14 @@
 //
 //  Created by Phil on 29/11/2026.
 //
+//  Modal sheet for specifying a starting track number and optional zero-padding,
+//  plus TrackRenumberer which applies sequential numbers in current display order.
+//
 
 
 import SwiftUI
+
+// MARK: - Renumber Sheet UI
 
 struct TrackRenumberSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +56,8 @@ struct TrackRenumberSheet: View {
     }
 }
 
+// MARK: - Renumbering Logic
+
 enum TrackRenumberer {
     static func defaultStartNumber(
             tracks: [TrackItem],
@@ -67,7 +74,7 @@ enum TrackRenumberer {
                 return 1
             }
 
-            return max(1, existingNumber)
+            return max(0, existingNumber)
         }
     
     static func apply(
@@ -79,7 +86,7 @@ enum TrackRenumberer {
     ) -> String {
         
         
-        let safeStart = max(1, startNumber)
+        let safeStart = max(0, startNumber)
         let targetIDs = selectedIDs.isEmpty ? Set(tracks.map(\.id)) : selectedIDs
         let orderedTargets = sortedOrder.filter { targetIDs.contains($0) }
 

@@ -4,31 +4,43 @@
 //
 //  Created by Phil on 27/11/2026.
 //
+//  Application entry point defining supported audio UTTypes, shared inspector
+//  state, the main and User Guide windows, and menu bar commands.
+//
 
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Supported Audio UTTypes
+
 extension UTType {
+    /// Fall back to `.audio` if the system UTType registry has no mapping for `.flac`.
     static var flac: UTType {
         UTType(filenameExtension: "flac", conformingTo: .audio) ?? .audio
     }
 }
 
 extension UTType {
+    /// Fall back to `.audio` if the system UTType registry has no mapping for `.m4a`.
     static var m4a: UTType {
         UTType(filenameExtension: "m4a", conformingTo: .audio) ?? .audio
     }
 }
 
+// MARK: - Notifications & Shared State
+
 extension Notification.Name {
     static let openAudioFiles = Notification.Name("MediaTag.openAudioFiles")
 }
 
+/// Shares the currently inspected track's embedded artwork pixel dimensions across views (e.g. AlbumMatcherView).
 @MainActor
 @Observable
 final class InspectorState {
     var existingArtworkSize: CGSize?
 }
+
+// MARK: - App Entry Point
 
 @main
 struct MediaTagApp: App {
@@ -37,6 +49,7 @@ struct MediaTagApp: App {
     //@State private var urlStore = IncomingURLStore()
     @State private var inspectorState = InspectorState()
     
+    // Menu commands bind to the active ContentView via FocusedValues declared in ContentView.swift.
     @FocusedValue(\.saveAction) private var saveAction
     @FocusedValue(\.renumberAction) private var renumberAction
     @FocusedValue(\.showTagRenamer) private var showTagRenamer
@@ -45,7 +58,10 @@ struct MediaTagApp: App {
     @FocusedValue(\.canUndoTrackEdit) private var canUndo
     @FocusedValue(\.canRedoTrackEdit) private var canRedo
     
+    // MARK: - Open Panel
     
+    /// Presents the modal file/folder picker and broadcasts selected URLs via `.openAudioFiles`
+    /// so it works regardless of which view currently has focus.
     static func openFilesPanel() {
         let panel = NSOpenPanel()
         panel.title = "Open Audio Files"
@@ -62,6 +78,8 @@ struct MediaTagApp: App {
             userInfo: ["urls": panel.urls]
         )
     }
+    
+    // MARK: - Scenes & Menu Commands
     
     var body: some Scene {
         WindowGroup {
@@ -116,12 +134,14 @@ struct MediaTagApp: App {
 
         }
         
+        // Secondary window for the in-app user guide.
         Window("MediaTag User Guide", id: "help-window") {
             UserGuideView()
         }
         .defaultSize(width: 720, height: 560)
     }
     
+    // MARK: - Help Menu Commands
     
     private struct HelpCommands: Commands {
         @Environment(\.openWindow) private var openWindow

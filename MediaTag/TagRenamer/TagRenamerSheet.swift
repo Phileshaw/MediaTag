@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 03/12/2026.
 //
+//  Multi-step Tag Formatter sheet and TagRenamer engine for applying token
+//  patterns and built-in functions (renumber, trim, replace) across selected tracks.
+//
 
 import SwiftUI
+
+// MARK: - Tag Formatter Sheet
 
 struct TagRenamerSheet: View {
     let tracks: [TrackItem]
@@ -262,6 +267,8 @@ struct TagRenamerSheet: View {
 
 
     
+    // MARK: - Token Insertion & Preview
+
     private func handleTokenSelection(_ token: TagToken) {
         let targetID = activeStepID ?? steps.first?.id
         guard let idx = steps.firstIndex(where: { $0.id == targetID }) else { return }
@@ -417,6 +424,8 @@ private func bindingForString(step: Binding<TagFormatStep>, key: String, default
     )
 }
 
+// MARK: - Tag Renamer Engine
+
 enum TagRenamer {
     static func apply(
         steps: [TagFormatStep],
@@ -436,7 +445,7 @@ enum TagRenamer {
         for step in steps {
             if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
                 if spec.functionName == "renumber" {
-                    let startNumber = step.functionIntParams["start"] ?? 1
+                    let startNumber = max(0, step.functionIntParams["startNumber"] ?? 1)
                     let useLeadingZeros = step.functionBoolParams["leadingZeros"] ?? false
                     let _ = TrackRenumberer.apply(
                         tracks: &tracks,
@@ -517,12 +526,17 @@ enum TagRenamer {
             return track.genre ?? ""
         case .year:
             return track.year ?? ""
+        case .track:
+            return track.trackNumber ?? ""
+        case .disc:
+            return track.discNumber.map(String.init) ?? ""
         case .comment:
             return track.comment ?? ""
         case .filename:
-            return track.fileName ?? ""
-        default:
-            return ""
+            // Operate on the filename stem (without the audio extension) so trim/replace match `%filename`.
+            let ext = track.url.pathExtension
+            let rawName = track.fileName ?? track.url.lastPathComponent
+            return strippingExtension(ext, from: rawName)
         }
     }
     
@@ -546,13 +560,23 @@ enum TagRenamer {
             track.genre = trimmed
         case .year:
             track.year = trimmed
+        case .track:
+            let cleaned = trimmed?.trimmingCharacters(in: .whitespacesAndNewlines)
+            track.trackNumber = (cleaned?.isEmpty == false) ? cleaned : nil
+            track.trackNumberWidth = nil
+        case .disc:
+            if let cleaned = trimmed?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                if let parsed = Int(cleaned) {
+                    track.discNumber = max(1, parsed)
+                }
+            } else {
+                track.discNumber = nil
+            }
         case .comment:
             track.comment = trimmed
         case .filename:
             track.fileName = trimmed
             track.fileName = getFileName(track)
-        default:
-            break
         }
     }
     
@@ -585,11 +609,23 @@ enum TagRenamer {
     }
     
     
+    private static func strippingExtension(_ ext: String, from name: String) -> String {
+        guard !ext.isEmpty else { return name }
+        let suffix = ".\(ext)"
+        if name.count > suffix.count, name.lowercased().hasSuffix(suffix.lowercased()) {
+            return String(name.dropLast(suffix.count))
+        }
+        return name
+    }
+
     private static func getFileName(_ track: TrackItem) -> String {
         let baseName = track.url.deletingPathExtension().lastPathComponent
         let ext = track.url.pathExtension.isEmpty ? "mp3" : track.url.pathExtension
-        let sanitized = sanitizeFilename(track.fileName ?? baseName)
-        return "\(sanitized).\(ext)"
+        // Strip a matching trailing extension before re-appending so patterns/edits never yield `.mp3.mp3`.
+        let stem = strippingExtension(ext, from: track.fileName ?? baseName)
+        let sanitized = sanitizeFilename(stem)
+        let finalStem = sanitized.isEmpty ? sanitizeFilename(baseName) : sanitized
+        return "\(finalStem).\(ext)"
     }
     
     static func sanitizeFilename(_ name: String) -> String {

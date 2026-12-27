@@ -4,9 +4,13 @@
 //
 //  Created by Phil on 14/12/2026.
 //
+//  Actor that reads and caches audio file durations (in milliseconds) using AVURLAsset.
+//
 
 import AVFoundation
 import Foundation
+
+// MARK: - Audio Duration Loader
 
 actor AudioDurationLoader {
     private var cache: [URL: Int] = [:]

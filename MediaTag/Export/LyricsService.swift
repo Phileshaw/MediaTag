@@ -4,8 +4,13 @@
 //
 //  Created by Phil on 17/12/2026.
 //
+//  In-memory cached LRCLIB client that tries an exact `/api/get` lookup first
+//  and falls back to `/api/search` ranked by closest track duration.
+//
 
 import Foundation
+
+// MARK: - LRCLIB Models
 
 nonisolated struct LRCLibTrack: Decodable, Sendable {
     let id: Int?
@@ -23,6 +28,8 @@ enum LyricsLookupOutcome: Sendable {
     case instrumental
     case notFound
 }
+
+// MARK: - Lyrics Service Client
 
 actor LyricsService {
     private var cache: [String: LyricsLookupOutcome] = [:]
