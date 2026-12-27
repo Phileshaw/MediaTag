@@ -124,6 +124,10 @@ struct ContentView: View {
         tracks.filter { selectedIDs.contains($0.id) }
     }
     
+    private var sortedSelectedTracks: [TrackItem] {
+        selectedTracks.sorted(using: sortOrder)
+    }
+    
     private var hasDirtyTracks: Bool {
         tracks.contains { $0.isDirty }
     }
@@ -148,7 +152,7 @@ struct ContentView: View {
     private let lyricsService = LyricsService()
     
     
-    @State private var previewPlayer = AudioPreviewPlayer()
+    @State private var previewPlayer = GaplessAudioPreviewPlayer()
     
     @Environment(InspectorState.self) private var inspectorState
     
@@ -625,7 +629,7 @@ struct ContentView: View {
     
     @ViewBuilder
     private func albumMatcherSheetView() -> some View {
-        let targetTracks = selectedTracks.isEmpty ? tracks : selectedTracks
+        let targetTracks = selectedTracks.isEmpty ? sortedTracks : sortedSelectedTracks
         AlbumMatcherView(
             tracks: targetTracks,
             musicBrainzService: musicBrainzService,
@@ -720,7 +724,7 @@ struct ContentView: View {
     struct TrackPlayButton: View {
         let url: URL?
         let queue: [URL]
-        @Bindable var player: AudioPreviewPlayer
+        @Bindable var player: GaplessAudioPreviewPlayer
 
         private var isPlayingThisTrack: Bool {
             guard let url else { return false }
@@ -734,7 +738,9 @@ struct ContentView: View {
                     player.stop()
                 } else {
                     let effectiveQueue = queue.isEmpty ? [url] : queue
-                    player.play(url: url, in: effectiveQueue)
+                    do{
+                        try player.play(url: url, in: effectiveQueue)
+                    } catch {}
                 }
             } label: {
                 Image(systemName: isPlayingThisTrack ? "stop.fill" : "play.fill")

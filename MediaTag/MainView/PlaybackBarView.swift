@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct PlaybackBarView: View {
-    @Bindable var player: AudioPreviewPlayer
+    @Bindable var player: GaplessAudioPreviewPlayer
     var onPrevious: () -> Void
     var onTogglePlayPause: () -> Void
     var onStop: () -> Void
@@ -16,8 +16,11 @@ struct PlaybackBarView: View {
     var canPlayPrevious: Bool? = nil
     var canPlayNext: Bool? = nil
 
+    @State private var isScrubbing = false
+    @State private var scrubPosition: Double = 0
+    
     init(
-        player: AudioPreviewPlayer,
+        player: GaplessAudioPreviewPlayer,
         onPrevious: (() -> Void)? = nil,
         onTogglePlayPause: (() -> Void)? = nil,
         onStop: (() -> Void)? = nil,
@@ -26,15 +29,23 @@ struct PlaybackBarView: View {
         canPlayNext: Bool? = nil
     ) {
         self.player = player
-        self.onPrevious = onPrevious ?? { player.playPrevious() }
-        self.onTogglePlayPause = onTogglePlayPause ?? { player.togglePlayPause() }
+        self.onPrevious = onPrevious ?? {
+            do{
+                try player.playPrevious()
+            } catch {}
+        }
+        self.onTogglePlayPause = onTogglePlayPause ?? {
+            player.togglePlayPause()
+        }
         self.onStop = onStop ?? { player.stop() }
-        self.onNext = onNext ?? { player.playNext() }
+        self.onNext = onNext ?? {
+            do{
+                try player.playNext()
+            } catch {}
+        }
         self.canPlayPrevious = canPlayPrevious
         self.canPlayNext = canPlayNext
     }
-
-
     
     var body: some View {
         HStack(spacing: 12) {
@@ -47,7 +58,19 @@ struct PlaybackBarView: View {
 
                 HStack(spacing: 8) {
                     Text(formatTime(player.currentTime))
-                    Slider(value: seekBinding, in: 0...max(player.duration, 0.01))
+                    Slider(
+                        value: Binding(
+                            get: { isScrubbing ? scrubPosition : player.currentTime },
+                            set: { scrubPosition = $0 }
+                        ),
+                        in: 0...max(player.duration, 0.01),
+                        onEditingChanged: { editing in
+                            isScrubbing = editing
+                            if !editing {
+                                try? player.seek(to: scrubPosition)
+                            }
+                        }
+                    )
                     Text(formatTime(player.duration))
                 }
                 .font(.caption.monospacedDigit())
@@ -107,7 +130,11 @@ struct PlaybackBarView: View {
     }
 
     private var seekBinding: Binding<Double> {
-        Binding(get: { player.currentTime }, set: { player.seek(to: $0) })
+        Binding(get: { player.currentTime }, set: {
+            do{
+                try player.seek(to: $0)
+            } catch {}
+        })
     }
 
 
