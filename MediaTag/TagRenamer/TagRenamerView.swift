@@ -1,5 +1,5 @@
 //
-//  TagRenamerSheet.swift
+//  TagRenamerView.swift
 //  MediaTag
 //
 //  Created by Phil on 03/12/2026.
@@ -12,7 +12,7 @@ import SwiftUI
 
 // MARK: - Tag Formatter Sheet
 
-struct TagRenamerSheet: View {
+struct TagRenamerView: View {
     let tracks: [TrackItem]
     @ObservedObject var patternStore: TagPatternStore
     let onApply: ([TagFormatStep]) -> Void

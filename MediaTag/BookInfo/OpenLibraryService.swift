@@ -39,6 +39,7 @@ struct BookFieldSelection {
     var applyGenre = true
     var applyComments = false
     var applyArtwork = false
+    var synopsisOverride: String? = nil
 }
 
 struct WorkDetails: Sendable {

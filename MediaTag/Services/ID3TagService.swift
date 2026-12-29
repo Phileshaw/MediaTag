@@ -139,12 +139,7 @@ struct ID3TagService: AudioTagService {
         }
         return trimmed
     }
-    
-    struct BatchSaveResult {
-        let savedIDs: Set<UUID>
-        let failedCount: Int
-    }
-    
+
     // MARK: - Saving
 
     func saveChanges(

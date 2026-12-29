@@ -95,6 +95,8 @@ struct AlbumMatchResult: Sendable {
     let release: MBRelease
     let acceptedTitles: [TrackItem.ID: String]
     let coverArtData: Data?
+    let genre: String?
+    let comment: String?
 }
 
 
@@ -559,11 +561,22 @@ struct AlbumMatcherView: View {
                         .map { ($0.id, $0.proposedTitle) }
                 )
                 let selectedArtData = applyCoverArt ? coverArt?.data : nil
+                
+                let selectedGenre = applyGenre
+                    ? editableGenre.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : nil
+                let selectedComment = applyComment
+                    ? editableComment.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : nil
+                
+                
                 onApply(
                     AlbumMatchResult(
                         release: candidate.release,
                         acceptedTitles: acceptedMap,
-                        coverArtData: selectedArtData
+                        coverArtData: selectedArtData,
+                        genre: (selectedGenre?.isEmpty == false) ? selectedGenre : nil,
+                        comment: (selectedComment?.isEmpty == false) ? selectedComment : nil
                     )
                 )
                 dismiss()
@@ -688,20 +701,20 @@ struct AlbumMatcherView: View {
     
     private func rebuildProposalsForSelection() {
         detailLoadTask?.cancel()
-        
+
         guard let candidate = selectedCandidate else {
             trackProposals = []
             return
         }
-        
+
         if !candidate.matchedTitles.isEmpty || !candidate.extraReleaseTracks.isEmpty {
             applyProposals(from: candidate)
             return
         }
-        
+
         let candidateID = candidate.id
         isLoadingDetails = true
-        
+
         detailLoadTask = Task {
             do {
                 var fullRelease = try await musicBrainzService.fetchReleaseDetails(releaseID: candidateID)
@@ -714,15 +727,15 @@ struct AlbumMatcherView: View {
                     if needsGenres {
                         fullRelease.genres = rg.genres
                     }
-                    fullRelease.annotation = try await wikiSummaryIfNeeded(for: rgID, relations: rg.relations)
+                    if let wiki = try await wikiSummaryIfNeeded(for: rgID, relations: rg.relations),
+                       !wiki.isEmpty {
+                        fullRelease.annotation = wiki
+                    }
                 }
-                
-                
-                
-                
+
                 let inputs = makeTrackDurationInputs()
                 let matcher = ReleaseMatcher()
-                
+
                 guard let fullMatch = matcher.matchFullRelease(
                     fullRelease,
                     for: inputs,
@@ -737,25 +750,24 @@ struct AlbumMatcherView: View {
                     }
                     return
                 }
-                
+
                 let matchedTitleSet = Set(fullMatch.matchedTitles.values.map { $0.title.lowercased() })
-                
                 let mediaList = fullMatch.release.media ?? fullRelease.media ?? []
-                
+
                 let extras: [ExtraReleaseTrack] = mediaList.enumerated().flatMap { discIdx, medium in
                     (medium.tracks ?? []).enumerated().compactMap { trackIdx, mbTrack in
                         let rawTitle = mbTrack.title.trimmingCharacters(in: .whitespacesAndNewlines)
                         let title = rawTitle.isEmpty
-                        ? (mbTrack.recording?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        : rawTitle
+                            ? (mbTrack.recording?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            : rawTitle
                         guard !title.isEmpty, !matchedTitleSet.contains(title.lowercased()) else {
                             return nil
                         }
-                        
+
                         let num = mbTrack.number ?? "\(trackIdx + 1)"
                         let label = mediaList.count > 1 ? "\(discIdx + 1).\(num)" : num
                         let ms = mbTrack.length ?? mbTrack.recording?.length
-                        
+
                         return ExtraReleaseTrack(
                             trackNumberLabel: label,
                             title: title,
@@ -763,9 +775,9 @@ struct AlbumMatcherView: View {
                         )
                     }
                 }
-                
+
                 try Task.checkCancellation()
-                
+
                 await MainActor.run {
                     let updated = ScoredReleaseCandidate(
                         id: candidateID,
@@ -777,24 +789,21 @@ struct AlbumMatcherView: View {
                     if let idx = candidates.firstIndex(where: { $0.id == candidateID }) {
                         candidates[idx] = updated
                     }
-                    if selectedCandidateID == candidateID {
-                        applyProposals(from: updated)
-                    }
-                    isLoadingDetails = false
-                    
                     candidates.sort { $0.score > $1.score }
-                    
-                    if selectedCandidateID == candidateID {
-                        focusCandidateInList(candidateID)
-                        applyProposals(from: updated)
-                    }
+
+                    guard selectedCandidateID == candidateID else { return }
+
+                    isLoadingDetails = false
+                    focusCandidateInList(candidateID)
+                    applyProposals(from: updated)
+
+                    editableGenre = fullRelease.formattedGenres ?? ""
+                    applyGenre = !editableGenre.isEmpty
+
+                    editableComment = fullRelease.cleanedAnnotation ?? ""
+                    applyComment = !editableComment.isEmpty
                 }
-                editableGenre = fullRelease.formattedGenres ?? ""
-                applyGenre = !editableGenre.isEmpty
-                
-                editableComment = fullRelease.cleanedAnnotation ?? ""
-                applyComment = !editableComment.isEmpty
-                
+
             } catch is CancellationError {
                 // Superseded by a newer selection
             } catch {

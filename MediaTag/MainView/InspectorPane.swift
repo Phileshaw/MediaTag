@@ -433,13 +433,13 @@ struct InspectorPane: View {
         return first.map(String.init) ?? ""
     }
     
-    
+    /*
     private func resolvedFieldValue(_ values: [String?]) -> String {
         let normalized = values.map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         guard let first = normalized.first else { return "" }
         return normalized.allSatisfy { $0 == first } ? first : "<varies>"
     }
-    
+    */
     
     // MARK: - Committing Edits
 

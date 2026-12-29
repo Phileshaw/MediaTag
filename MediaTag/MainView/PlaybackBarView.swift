@@ -141,15 +141,6 @@ struct PlaybackBarView: View {
         Binding(get: { player.volume }, set: { player.setVolume($0) })
     }
 
-    private var seekBinding: Binding<Double> {
-        Binding(get: { player.currentTime }, set: {
-            do{
-                try player.seek(to: $0)
-            } catch {}
-        })
-    }
-
-
 
     private var volumeIcon: String {
         if player.volume == 0 { return "speaker.slash.fill" }

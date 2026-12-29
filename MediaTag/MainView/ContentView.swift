@@ -106,7 +106,7 @@ struct ContentView: View {
     @State private var sortOrder: [KeyPathComparator<TrackItem>] = [
         .init(\.fileName, order: .forward)
     ]
-    @State private var showingRenumberSheet = false
+    @State private var showingRenumberView = false
     @State private var startTrackNumber: Int = 1
     @State private var useLeadingZeros: Bool = false
     
@@ -138,14 +138,7 @@ struct ContentView: View {
     private var hasDirtyTracks: Bool {
         tracks.contains { $0.isDirty }
     }
-    
-    private var previewTrack: TrackItem? {
-        guard let firstID = selectedIDs.first else { return nil }
-        if selectedIDs.count == 1 {
-            return tracks.first { $0.id == firstID }
-        }
-        return tracks.first { selectedIDs.contains($0.id) }
-    }
+
     
     var urlStore: IncomingURLStore
     
@@ -287,7 +280,7 @@ struct ContentView: View {
                             selectedIDs: selectedIDs,
                             sortedOrder: sortedTracks.map(\.id)
                         )
-                        showingRenumberSheet = true
+                        showingRenumberView = true
                     }
                     
                     toolbarButton(
@@ -341,8 +334,8 @@ struct ContentView: View {
             }
             
 
-            .sheet(isPresented: $showingRenumberSheet) {
-                TrackRenumberSheet(
+            .sheet(isPresented: $showingRenumberView) {
+                TrackRenumberView(
                     startNumber: $startTrackNumber,
                     useLeadingZeros: $useLeadingZeros
                 ) { start, leadingZeros in
@@ -380,7 +373,7 @@ struct ContentView: View {
             
             .sheet(isPresented: $showingTagRenamer) {
                 let currentOrder = sortedTracks.map(\.id)
-                TagRenamerSheet(
+                TagRenamerView(
                     tracks: selectedTracks,
                     patternStore: patternStore,
                     onApply: handleApplyTagFormatSteps,
@@ -427,7 +420,7 @@ struct ContentView: View {
  
         
         .focusedValue(\.saveAction, hasDirtyTracks ? { performSave() } : nil)
-        .focusedValue(\.renumberAction, tracks.isEmpty ? nil : { showingRenumberSheet = true })
+        .focusedValue(\.renumberAction, tracks.isEmpty ? nil : { showingRenumberView = true })
         .focusedValue(\.undoTrackEdit, undoTrackEdit)
         .focusedValue(\.redoTrackEdit, redoTrackEdit)
         .focusedValue(\.canUndoTrackEdit, history.canUndo)
@@ -483,18 +476,7 @@ struct ContentView: View {
             }
         }
     }
-    
-    struct ToolbarGroupGapContent: ToolbarContent {
-        var body: some ToolbarContent {
-            if #available(macOS 26.0, *) {
-                ToolbarSpacer(.fixed) //
-            } else {
-                ToolbarItem(id: "group-gap") {
-                    Spacer() //
-                }
-            }
-        }
-    }
+
     
     private func drainPendingURLs() {
         guard !urlStore.pendingURLs.isEmpty else { return }
@@ -505,38 +487,8 @@ struct ContentView: View {
         }
     }
     
+
     
-    @ViewBuilder
-    private var saveProgressBanner: some View {
-        HStack(spacing: 10) {
-            Text("Saving changes…")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-
-            ProgressView(value: savedProgress)
-                .progressViewStyle(.linear)
-                .frame(maxWidth: 220)
-
-            Text("\(Int(savedProgress * 100))%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-    }
-    
-    private var isReplaceMode: Binding<Bool> {
-        Binding(
-            get: { dropMode == .replace },
-            set: { dropMode = $0 ? .replace : .additive }
-        )
-    }
     
     private var dropBar: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -635,11 +587,17 @@ struct ContentView: View {
     private func bookInfoSheetView() -> some View {
         let firstTrack = selectedTracks.first
         let targetIDs = selectedIDs
+        // In bookInfoSheetView()
         BookInfoSheet(
             initialAuthor: firstTrack?.artist ?? "",
             initialAlbum: firstTrack?.album ?? ""
         ) { candidate, selection in
-            applyBookMetadata(candidate, selection: selection, selectedIDs: targetIDs)
+            applyBookMetadata(
+                candidate,
+                selection: selection,
+                selectedIDs: targetIDs,
+                synopsisOverride: selection.synopsisOverride
+            )
         }
     }
     
@@ -1025,15 +983,7 @@ struct ContentView: View {
                 await Task.yield()
             }
             
-            /*
-            for i in tracks.indices {
-                let awSize = tracks[i].artworkData?.count ?? 0
-                let awHash = tracks[i].artworkData?.hashValue ?? 0
-                let file = tracks[i].fileName ?? "none"
-                let stage = "save"
-                print("stage: " + stage + " file: " + file + " artwork size: \(awSize)  hash: \(awHash)")
-            }
-            */
+
             isSaving = false
             saveErrorMessage = saveErrors.first?.message
             lastActionSummary = saveErrors.isEmpty
@@ -1084,16 +1034,7 @@ struct ContentView: View {
     }
     
     
-    
-    @MainActor
-    private func syncSavedFlags(from sourceTracks: [TrackItem]) {
-        let dirtyByID = Dictionary(uniqueKeysWithValues: sourceTracks.map { ($0.id, $0.isDirty) })
-        for i in tracks.indices {
-            if let updatedDirty = dirtyByID[tracks[i].id] {
-                tracks[i].isDirty = updatedDirty
-            }
-        }
-    }
+
     
     // MARK: - Tag Formatting & Undo/Redo
 
@@ -1153,9 +1094,14 @@ struct ContentView: View {
     private func applyBookMetadata(
         _ candidate: BookCandidate,
         selection: BookFieldSelection,
-        selectedIDs: Set<TrackItem.ID>
+        selectedIDs: Set<TrackItem.ID>,
+        synopsisOverride: String? = nil
     ) {
         let yearString = candidate.firstPublishYear.map(String.init)
+        let resolvedSynopsis = (synopsisOverride ?? candidate.synopsis)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGenre = candidate.genre?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
         recordTrackEdit(summary: "Apply book metadata") { workingTracks, summary in
             var updatedCount = 0
@@ -1179,8 +1125,16 @@ struct ContentView: View {
                     workingTracks[index].year = yearString
                     changed = true
                 }
-                if selection.applyComments, let synopsis = candidate.synopsis, !synopsis.isEmpty, workingTracks[index].comment != synopsis {
-                    workingTracks[index].comment = synopsis
+                if selection.applyGenre,
+                   let resolvedGenre, !resolvedGenre.isEmpty,
+                   workingTracks[index].genre != resolvedGenre {
+                    workingTracks[index].genre = resolvedGenre
+                    changed = true
+                }
+                if selection.applyComments,
+                   let resolvedSynopsis, !resolvedSynopsis.isEmpty,
+                   workingTracks[index].comment != resolvedSynopsis {
+                    workingTracks[index].comment = resolvedSynopsis
                     changed = true
                 }
                 if selection.applyArtwork,
@@ -1246,15 +1200,13 @@ struct ContentView: View {
                     workingTracks[index].artworkData = artData
                     didChange = true
                 }
-                if let genre = result.release.formattedGenres?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !genre.isEmpty,
+                if let genre = result.genre,
                    workingTracks[index].genre != genre {
                     workingTracks[index].genre = genre
                     didChange = true
                 }
 
-                if let comment = result.release.cleanedAnnotation?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !comment.isEmpty,
+                if let comment = result.comment,
                    workingTracks[index].comment != comment {
                     workingTracks[index].comment = comment
                     didChange = true

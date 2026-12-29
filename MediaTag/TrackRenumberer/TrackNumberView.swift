@@ -1,5 +1,5 @@
 //
-//  TrackNumberSheet.swift
+//  TrackNumberView.swift
 //  MediaTag
 //
 //  Created by Phil on 29/11/2026.
@@ -13,11 +13,16 @@ import SwiftUI
 
 // MARK: - Renumber Sheet UI
 
-struct TrackRenumberSheet: View {
+
+
+struct TrackRenumberView: View {
     @Environment(\.dismiss) private var dismiss
 
     @Binding var startNumber: Int
     @Binding var useLeadingZeros: Bool
+
+
+
     let onApply: (Int, Bool) -> Void
 
     var body: some View {

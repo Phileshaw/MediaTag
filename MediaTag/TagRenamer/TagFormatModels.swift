@@ -308,27 +308,7 @@ final class TagPatternStore: ObservableObject {
         return "\(step.targetField.rawValue):pat(\(step.pattern))"
     }
 
-    private func stepDisplaySummary(_ step: TagFormatStep) -> String {
-        if let spec = step.activeFunction, spec.allowedTargets.contains(step.targetField) {
-            let paramsSummary = spec.parameters.map { param in
-                switch param.type {
-                case .int:
-                    let val = step.functionIntParams[param.id] ?? 1
-                    return "\(param.label): \(val)"
-                case .bool:
-                    let val = step.functionBoolParams[param.id] ?? true
-                    return "\(param.label): \(val ? "On" : "Off")"
-                case .string:
-                    let val = step.functionStringParams[param.id] ?? ""
-                    return "\(param.label): \"\(val)\""
-                }
-            }.joined(separator: ", ")
-
-            return "%\(step.targetField.tokenName) = %\(spec.functionName)(\(paramsSummary))"
-        }
-        return "%\(step.targetField.tokenName) = \(step.pattern)"
-    }
-
+    
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode([TagFormatPreset].self, from: data) else {

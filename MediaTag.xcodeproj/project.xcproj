@@ -60,6 +60,7 @@
         "DEAD_CODE_STRIPPING": "YES",
         "ENABLE_APP_SANDBOX": "NO",
         "ENABLE_PREVIEWS": "YES",
+        "GCC_WARN_UNUSED_PARAMETER": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "",
         "LD_RUNPATH_SEARCH_PATHS": [

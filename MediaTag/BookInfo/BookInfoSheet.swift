@@ -17,9 +17,9 @@ struct BookInfoSheet: View {
     let initialAuthor: String
     let initialAlbum: String
     let onApply: (BookCandidate, BookFieldSelection) -> Void
-
+    
     @Environment(\.dismiss) private var dismiss
-
+    
     @State private var authorQuery: String
     @State private var albumQuery: String
     @State private var candidates: [BookCandidate] = []
@@ -32,7 +32,7 @@ struct BookInfoSheet: View {
     @State private var editableSynopsis: String = ""
     
     private let service = OpenLibraryService()
-
+    
     init(
         initialAuthor: String,
         initialAlbum: String,
@@ -44,18 +44,18 @@ struct BookInfoSheet: View {
         _authorQuery = State(initialValue: initialAuthor)
         _albumQuery = State(initialValue: initialAlbum)
     }
-
+    
     private var selectedCandidate: BookCandidate? {
         candidates.first { $0.id == selectedCandidateID }
     }
-
+    
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             Divider()
             searchBar
             Divider()
-
+            
             if let errorMessage {
                 Text(errorMessage)
                     .foregroundStyle(.red)
@@ -65,15 +65,15 @@ struct BookInfoSheet: View {
                     .padding(.vertical, 8)
                 Divider()
             }
-
+            
             HSplitView {
                 resultsList
                     .frame(minWidth: 280, idealWidth: 320)
-
+                
                 detailAndApplyPane
                     .frame(minWidth: 340, idealWidth: 400)
             }
-
+            
             Divider()
             footerBar
         }
@@ -87,7 +87,7 @@ struct BookInfoSheet: View {
             Task { await loadWorkDetails(forCandidateID: newID) }
         }
     }
-
+    
     private var headerBar: some View {
         HStack {
             Text("Book Lookup (Open Library)")
@@ -99,7 +99,7 @@ struct BookInfoSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
-
+    
     private var searchBar: some View {
         HStack(spacing: 12) {
             LabeledContent("Author") {
@@ -108,13 +108,13 @@ struct BookInfoSheet: View {
                     .onSubmit { Task { await runSearch() } }
             }
             .frame(maxWidth: 240)
-
+            
             LabeledContent("Album / Title") {
                 TextField("Album or title", text: $albumQuery)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await runSearch() } }
             }
-
+            
             Button {
                 Task { await runSearch() }
             } label: {
@@ -130,7 +130,7 @@ struct BookInfoSheet: View {
         }
         .padding(12)
     }
-
+    
     private var resultsList: some View {
         List(candidates, selection: $selectedCandidateID) { item in
             VStack(alignment: .leading, spacing: 3) {
@@ -163,7 +163,7 @@ struct BookInfoSheet: View {
             }
         }
     }
-
+    
     private var detailAndApplyPane: some View {
         Group {
             if let candidate = selectedCandidate {
@@ -189,7 +189,7 @@ struct BookInfoSheet: View {
                             .frame(width: 72, height: 104)
                             .background(Color.secondary.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
-
+                            
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(candidate.title)
                                     .font(.title3.bold())
@@ -202,34 +202,34 @@ struct BookInfoSheet: View {
                                 }
                             }
                         }
-
+                        
                         Divider()
-
+                        
                         Text("Fields to Apply")
                             .font(.subheadline.weight(.semibold))
-
+                        
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Author: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAuthor)
                                 .disabled(candidate.authorName.isEmpty)
-
+                            
                             Toggle("Album Artist: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAlbumArtist)
                                 .disabled(candidate.authorName.isEmpty)
-
+                            
                             Toggle("Album: \(candidate.title)", isOn: $fieldSelection.applyAlbum)
-
+                            
                             Toggle(
                                 "Year: \(candidate.firstPublishYear.map(String.init) ?? "—")",
                                 isOn: $fieldSelection.applyYear
                             )
                             .disabled(candidate.firstPublishYear == nil)
-
+                            
                             Toggle("Artwork (Square Canvas)", isOn: $fieldSelection.applyArtwork)
                                 .disabled(candidate.squareCoverData == nil)
                             
                             HStack(spacing: 8) {
                                 Toggle("Genre:", isOn: $fieldSelection.applyGenre)
                                     .disabled(editableGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
+                                
                                 TextField("Enter or choose subject", text: $editableGenre)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: editableGenre) { _, newValue in
@@ -240,7 +240,7 @@ struct BookInfoSheet: View {
                                             fieldSelection.applyGenre = false
                                         }
                                     }
-
+                                
                                 if !candidate.subjects.isEmpty {
                                     Menu {
                                         ForEach(candidate.subjects, id: \.self) { subject in
@@ -258,18 +258,18 @@ struct BookInfoSheet: View {
                                     .help("Choose from Open Library subjects")
                                 }
                             }
-
+                            
                             HStack {
                                 Toggle("Comments (Synopsis)", isOn: $fieldSelection.applyComments)
                                     .toggleStyle(.checkbox)
                                     .disabled(editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
+                                
                                 if isLoadingSynopsis {
                                     ProgressView()
                                         .controlSize(.small)
                                 }
                             }
-
+                            
                             TextEditor(text: $editableSynopsis)
                                 .font(.callout)
                                 .frame(minHeight: 90, maxHeight: 150)
@@ -288,9 +288,14 @@ struct BookInfoSheet: View {
                                         fieldSelection.applyComments = false
                                     }
                                 }
+                                .onChange(of: selectedCandidateID) { _, _ in
+                                    let initialSynopsis = selectedCandidate?.synopsis ?? ""
+                                    editableSynopsis = initialSynopsis
+                                    fieldSelection.applyComments = !initialSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                }
                         }
                         .toggleStyle(.checkbox)
-
+                        
                     }
                     .padding(16)
                 }
@@ -303,18 +308,21 @@ struct BookInfoSheet: View {
             }
         }
     }
+    
     private var footerBar: some View {
         HStack {
             Spacer()
             Button("Apply to Selected Tracks") {
                 guard var candidate = selectedCandidate else { return }
-
+                
                 let trimmedGenre = editableGenre.trimmingCharacters(in: .whitespacesAndNewlines)
                 candidate.genre = trimmedGenre.isEmpty ? nil : trimmedGenre
-
+                
                 let trimmedSynopsis = editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines)
                 candidate.synopsis = trimmedSynopsis.isEmpty ? nil : trimmedSynopsis
-
+                
+                fieldSelection.synopsisOverride = trimmedSynopsis.isEmpty ? nil : trimmedSynopsis
+                
                 onApply(candidate, fieldSelection)
                 dismiss()
             }
@@ -324,14 +332,14 @@ struct BookInfoSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
-
+    
     // MARK: - Network Loading
-
+    
     private func runSearch() async {
         errorMessage = nil
         isSearching = true
         defer { isSearching = false }
-
+        
         do {
             let results = try await service.searchBooks(title: albumQuery, author: authorQuery)
             candidates = results
@@ -343,41 +351,20 @@ struct BookInfoSheet: View {
         }
     }
 
-    private func loadSynopsis(forCandidateID id: BookCandidate.ID) async {
-        guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
-        if candidates[index].synopsis != nil { return }
-
-        let workKey = candidates[index].workKey
-        isLoadingSynopsis = true
-        defer { isLoadingSynopsis = false }
-
-        do {
-            let text = try await service.fetchSynopsis(forWorkKey: workKey)
-            if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
-                candidates[currentIndex].synopsis = text
-                if text == nil || text?.isEmpty == true {
-                    fieldSelection.applyComments = false
-                }
-            }
-        } catch {
-            // Leave synopsis nil on failure without breaking selection
-        }
-    }
-    
     private func loadWorkDetails(forCandidateID id: BookCandidate.ID) async {
         guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
         if candidates[index].synopsis != nil && !candidates[index].subjects.isEmpty { return }
-
+        
         let workKey = candidates[index].workKey
         isLoadingSynopsis = true
         defer { isLoadingSynopsis = false }
-
+        
         do {
             let details = try await service.fetchWorkDetails(forWorkKey: workKey)
             if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
                 candidates[currentIndex].synopsis = details.synopsis
                 candidates[currentIndex].subjects = details.subjects
-
+                
                 let best = OpenLibraryService.bestGenre(from: details.subjects)
                 if candidates[currentIndex].genre == nil {
                     candidates[currentIndex].genre = best
@@ -413,147 +400,6 @@ struct BookInfoSheet: View {
         }
     }
     
-
-
-    // MARK: - Square Cover Canvas
-
-    /// Centers a rectangular book cover on a square JPEG filled with its alpha-weighted average color.
-    enum CoverCanvasProcessor {
-        static func squareJPEGData(
-            from image: NSImage,
-            backgroundColor: NSColor? = nil,
-            jpegQuality: CGFloat = 0.88
-        ) -> Data? {
-            guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                return nil
-            }
-
-            let sourceWidth = cgImage.width
-            let sourceHeight = cgImage.height
-            guard sourceWidth > 0, sourceHeight > 0 else { return nil }
-
-            let fillColor = backgroundColor
-                ?? dominantColor(from: cgImage)
-                ?? .white
-
-            let side = max(sourceWidth, sourceHeight)
-            let xOffset = CGFloat(side - sourceWidth) / 2.0
-            let yOffset = CGFloat(side - sourceHeight) / 2.0
-
-            guard let bitmapRep = NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: side,
-                pixelsHigh: side,
-                bitsPerSample: 8,
-                samplesPerPixel: 4,
-                hasAlpha: true,
-                isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0,
-                bitsPerPixel: 0
-            ) else {
-                return nil
-            }
-
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-
-            guard let context = NSGraphicsContext(bitmapImageRep: bitmapRep) else {
-                return nil
-            }
-            NSGraphicsContext.current = context
-
-            fillColor.setFill()
-            NSRect(x: 0, y: 0, width: side, height: side).fill()
-
-            context.cgContext.draw(
-                cgImage,
-                in: CGRect(x: xOffset, y: yOffset, width: CGFloat(sourceWidth), height: CGFloat(sourceHeight))
-            )
-
-            context.flushGraphics()
-
-            return bitmapRep.representation(
-                using: .jpeg,
-                properties: [.compressionFactor: jpegQuality]
-            )
-        }
-        
-        static func dominantColor(from cgImage: CGImage, sampleSize: Int = 24) -> NSColor? {
-            let width = max(1, sampleSize)
-            let height = max(1, sampleSize)
-            
-            guard let context = CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else {
-                return nil
-            }
-            
-            context.interpolationQuality = .medium
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-            
-            guard let pixelData = context.data else { return nil }
-            let bytes = pixelData.bindMemory(to: UInt8.self, capacity: width * height * 4)
-            
-            var totalR: Double = 0
-            var totalG: Double = 0
-            var totalB: Double = 0
-            var totalWeight: Double = 0
-            
-            for i in stride(from: 0, to: width * height * 4, by: 4) {
-                let a = Double(bytes[i + 3]) / 255.0
-                if a < 0.05 { continue }
-                
-                // Un-premultiply if needed, then weight by alpha
-                let r = Double(bytes[i]) / a
-                let g = Double(bytes[i + 1]) / a
-                let b = Double(bytes[i + 2]) / a
-                
-                totalR += r * a
-                totalG += g * a
-                totalB += b * a
-                totalWeight += a
-            }
-            
-            guard totalWeight > 0 else { return nil }
-            
-            let sampled = NSColor(
-                red: CGFloat((totalR / totalWeight) / 255.0),
-                green: CGFloat((totalG / totalWeight) / 255.0),
-                blue: CGFloat((totalB / totalWeight) / 255.0),
-                alpha: 1.0
-            )
-
-            return sampled.boostingSaturation(by: 1.25)
-        }
-    }
 }
 
-extension NSColor {
-    func boostingSaturation(by factor: CGFloat = 1.25, minimumSaturation: CGFloat = 0.0) -> NSColor {
-        guard let hsb = usingColorSpace(.deviceRGB) ?? usingColorSpace(.sRGB) else {
-            return self
-        }
-
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        var alpha: CGFloat = 0
-
-        hsb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-
-        let boostedSaturation = min(max(saturation * factor, minimumSaturation), 1.0)
-        return NSColor(
-            hue: hue,
-            saturation: boostedSaturation,
-            brightness: brightness,
-            alpha: alpha
-        )
-    }
-}
+   

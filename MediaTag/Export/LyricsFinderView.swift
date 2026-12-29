@@ -29,7 +29,7 @@ struct LyricsFinderView: View {
     @State private var selectedTrackID: TrackItem.ID?
     @State private var isFetching = false
     @State private var fetchedCount = 0
-
+    @State private var didInitialFetch = false
     
     init(
         tracks: [TrackItem],
@@ -101,7 +101,7 @@ struct LyricsFinderView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Export…") {
+                    Button("Use Lyrics…") {
                         onExport(lyricsByID)
                         dismiss()
                     }
@@ -109,8 +109,9 @@ struct LyricsFinderView: View {
                 }
             }
             .task {
-                selectedTrackID = tracks.first?.id
-                await fetchLyrics(onlyMissing: false)
+                guard !didInitialFetch else { return }
+                didInitialFetch = true
+                await fetchLyrics(onlyMissing: true)
             }
         }
         .frame(minWidth: 680, minHeight: 420)
