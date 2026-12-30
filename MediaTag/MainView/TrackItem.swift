@@ -32,7 +32,11 @@ struct TrackItem: Identifiable, Hashable {
     
     var artworkData: Data?
     var artworkBytes: Int? { artworkData?.count }
+    var artworkID: String?
+    
+    
     /// Tracks whether in-memory edits or filename changes still need to be written to disk.
+    
     var isDirty: Bool = false
     
     /// Desired filename (including extension); may differ from `url.lastPathComponent` until saved.

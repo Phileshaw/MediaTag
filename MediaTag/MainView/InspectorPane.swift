@@ -28,6 +28,7 @@ struct InspectorPane: View {
     @Binding var lastActionSummary: String
     
     let onRecordEdit: (String, (inout [TrackItem]) -> Void) -> Void
+    let onRemoveArtwork: () -> Void
     
     private let jpegPasteboardType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
     
@@ -60,6 +61,11 @@ struct InspectorPane: View {
     
     private var selectedTracks: [TrackItem] {
         tracks.filter { selectedIDs.contains($0.id) }
+    }
+    
+    private var hasArtworkInSelection: Bool {
+        guard !selectedIDs.isEmpty else { return false }
+        return tracks.contains { selectedIDs.contains($0.id) && $0.artworkID != nil }
     }
     
     /// Lightweight projection of editable text fields used to detect external changes
@@ -111,7 +117,10 @@ struct InspectorPane: View {
         if let staged = stagedArtworkData {
             return staged
         }
-        return selectedTracks.first?.artworkData
+        guard let artworkID = selectedTracks.first?.artworkID else {
+            return nil
+        }
+        return ArtworkStore.shared.data(for: artworkID)
     }
     
     struct InspectorRowStyle: LabeledContentStyle {
@@ -251,6 +260,10 @@ struct InspectorPane: View {
                             saveArtworkToDisk(data: data, suggestedName: suggestedArtworkName)
                         }
                         .disabled(displayedArtworkImage == nil)
+                        Button("Remove Artwork", role: .destructive) {
+                            onRemoveArtwork()
+                        }
+                        .disabled(!hasArtworkInSelection)
                     }
                     
                     // Reset any unsaved artwork drop/paste when the track selection changes.
@@ -315,6 +328,9 @@ struct InspectorPane: View {
                     Spacer()
                 }
             }
+            .task(id: selectionArtworkKey) {
+                await refreshArtworkState()
+            }
 
             Section {
                 HStack {
@@ -360,24 +376,38 @@ struct InspectorPane: View {
         case varies
         case image(NSImage)
     }
-    
-    private var artworkState: ArtworkState {
-        let items = selectedTracks
-        guard !items.isEmpty else { return .none }
-        
-        // Adjust `\.artworkData` to match your TrackItem property (e.g., Data?)
-        let dataList: [Data?] = items.map(\.artworkData)
-        let first = dataList[0]
-        
-        guard dataList.allSatisfy({ $0 == first }) else {
-            return .varies
+
+    @State private var artworkState: ArtworkState = .none
+
+    private struct SelectionArtworkKey: Equatable {
+        let ids: [String?]
+    }
+
+    private var selectionArtworkKey: SelectionArtworkKey {
+        SelectionArtworkKey(ids: selectedTracks.map(\.artworkID))
+    }
+
+    private func refreshArtworkState() async {
+        let ids = selectedTracks.map(\.artworkID)
+        guard !ids.isEmpty else {
+            artworkState = .none
+            return
         }
-        
-        guard let data = first, let nsImage = NSImage(data: data) else {
-            return .none
+
+        let first = ids[0]
+        guard ids.allSatisfy({ $0 == first }) else {
+            artworkState = .varies
+            return
         }
-        
-        return .image(nsImage)
+
+        guard let id = first else {
+            artworkState = .none
+            return
+        }
+
+        let decoded = ArtworkStore.shared.image(for: id)
+        guard !Task.isCancelled else { return }
+        artworkState = decoded.map { .image($0) } ?? .none
     }
     
     
@@ -433,13 +463,7 @@ struct InspectorPane: View {
         return first.map(String.init) ?? ""
     }
     
-    /*
-    private func resolvedFieldValue(_ values: [String?]) -> String {
-        let normalized = values.map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let first = normalized.first else { return "" }
-        return normalized.allSatisfy { $0 == first } ? first : "<varies>"
-    }
-    */
+
     
     // MARK: - Committing Edits
 
@@ -474,12 +498,20 @@ struct InspectorPane: View {
         
         let artworkToApply = stagedArtworkData
         
+        let newArtworkID: String?
+        if let artworkData = artworkToApply, !artworkData.isEmpty {
+            newArtworkID = ArtworkStore.shared.intern(artworkData)
+        } else {
+            newArtworkID = nil
+        }
+        
         onRecordEdit(summary) { currentTracks in
             for i in currentTracks.indices where selectedIDs.contains(currentTracks[i].id) {
                 var changed = false
-                if let artworkData = artworkToApply {
-                    if currentTracks[i].artworkData != artworkData {
-                        currentTracks[i].artworkData = artworkData
+                
+                if let artworkToApply, !artworkToApply.isEmpty {
+                    if currentTracks[i].artworkID != newArtworkID {
+                        currentTracks[i].artworkID = newArtworkID
                         changed = true
                     }
                 }
@@ -540,7 +572,7 @@ struct InspectorPane: View {
         
     }
     
-    
+
     // MARK: - Artwork File & Pasteboard Actions
 
     private func isImageFileURL(_ url: URL) -> Bool {
@@ -584,6 +616,20 @@ struct InspectorPane: View {
         return nil
     }
     
+    private func saveSelectedArtworkToDisk(suggestedName: String = "artwork") {
+        Task { @MainActor in
+            let artworkID = selectedTracks.first?.artworkID
+            let data: Data?
+            if let artworkID {
+                data = ArtworkStore.shared.data(for: artworkID)
+            } else {
+                data = stagedArtworkData
+            }
+            guard let data, !data.isEmpty else { return }
+            saveArtworkToDisk(data: data, suggestedName: suggestedName)
+        }
+    }
+
     private func saveArtworkToDisk(data: Data, suggestedName: String = "artwork") {
         let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
         let ext = isPNG ? "png" : "jpg"
@@ -598,31 +644,40 @@ struct InspectorPane: View {
         }
     }
     
+    
+    
+    
     /// Writes both JPEG and TIFF representations so receiving apps can pick their preferred format.
     @MainActor
     private func copyArtworkToPasteboard() {
-        let sourceArtworkData = selectedTracks.first?.artworkData ?? stagedArtworkData
-        guard let image = displayedArtworkImage ?? sourceArtworkData.flatMap(NSImage.init(data:)) else {
-            return
-        }
-
-        let pb = NSPasteboard.general
-        pb.clearContents()
-
-        let dataToCopy = sourceArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image)
-        if let dataToCopy {
-            stagedArtworkData = dataToCopy
-            let item = NSPasteboardItem()
-            item.setData(dataToCopy, forType: jpegPasteboardType)
-            if let tiffData = image.tiffRepresentation {
-                item.setData(tiffData, forType: .tiff)
+        Task { @MainActor in
+            let sourceArtworkData: Data?
+            if let artworkID = selectedTracks.first?.artworkID {
+                sourceArtworkData = ArtworkStore.shared.data(for: artworkID)
+            } else {
+                sourceArtworkData = stagedArtworkData
             }
-            pb.writeObjects([item])
-        } else {
-            pb.writeObjects([image])
+
+            guard let image = displayedArtworkImage ?? sourceArtworkData.flatMap(NSImage.init(data:)) else {
+                return
+            }
+
+            let pb = NSPasteboard.general
+            pb.clearContents()
+
+            let dataToCopy = sourceArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image)
+            if let dataToCopy {
+                stagedArtworkData = dataToCopy
+                let item = NSPasteboardItem()
+                item.setData(dataToCopy, forType: jpegPasteboardType)
+                if let tiffData = image.tiffRepresentation {
+                    item.setData(tiffData, forType: .tiff)
+                }
+                pb.writeObjects([item])
+            } else {
+                pb.writeObjects([image])
+            }
         }
-
-
     }
 
     /// Checks Finder file URLs first, then raw JPEG/PNG bytes (avoiding re-encoding), then generic NSImage.

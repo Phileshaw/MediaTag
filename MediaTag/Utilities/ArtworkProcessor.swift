@@ -1,17 +1,7 @@
-//
-//  ArtworkProcessor.swift
-//  MediaTag
-//
-//  Created by Phil on 07/12/2026.
-//
-//  Image normalization helpers for resizing embedded artwork to JPEG
-//  (aspect-preserving or square-stretched) and inspecting pixel dimensions.
-//
+import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
-import ImageIO
-
-// MARK: - Artwork Processing
 
 enum ArtworkProcessor {
     static let maxWidth: CGFloat = 500
@@ -21,117 +11,59 @@ enum ArtworkProcessor {
         guard let image = NSImage(data: data) else { return nil }
         return prepareJPEGData(from: image)
     }
-    
+
     /// Scales `image` proportionally down to `maxWidth` and encodes it as JPEG.
     static func prepareJPEGData(from image: NSImage) -> Data? {
-        let sourceSize = pixelSize(of: image)
-        guard sourceSize.width > 0, sourceSize.height > 0 else { return nil }
-        
-        let targetWidth = min(sourceSize.width, maxWidth)
-        let scale = targetWidth / sourceSize.width
-        let targetHeight = max(1, round(sourceSize.height * scale))
-        
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue
-        
-        guard let ctx = CGContext(
-            data: nil,
-            width: Int(targetWidth),
-            height: Int(targetHeight),
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
+        let source = pixelSize(of: image)
+        guard source.width > 0, source.height > 0 else { return nil }
+
+        let targetWidth = min(source.width, maxWidth)
+        let targetHeight = max(1, round(source.height * (targetWidth / source.width)))
+        let destRect = CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
+
+        return renderJPEG(
+            canvasSize: CGSize(width: targetWidth, height: targetHeight),
+            fillColor: nil,
+            compressionQuality: jpegCompression
+        ) { ctx in
+            drawImage(image, in: destRect, ctx: ctx)
         }
-        
-        ctx.interpolationQuality = .high
-        
-        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
-        } else {
-            let drawingContext = NSGraphicsContext(cgContext: ctx, flipped: false)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = drawingContext
-            image.draw(
-                in: NSRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
-                from: .zero,
-                operation: .copy,
-                fraction: 1.0
-            )
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        
-        guard let resizedCGImage = ctx.makeImage() else { return nil }
-        let rep = NSBitmapImageRep(cgImage: resizedCGImage)
-        return rep.representation(using: .jpeg, properties: [.compressionFactor: jpegCompression])
     }
-    
-    
-    /// Renders `image` into a square `dimension × dimension` sRGB JPEG via ImageIO.
+
+    /// Renders `image` aspect-fitted into a square `dimension × dimension` sRGB JPEG,
+    /// filling any padded area with `backgroundColor` or the sampled dominant colour.
     static func squareJPEGData(
-            from image: NSImage,
-            dimension: Int = 500,
-            compressionQuality: Double = 0.85
-        ) -> Data? {
-            guard dimension > 0,
-                  let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                  let ctx = CGContext(
-                      data: nil,
-                      width: dimension,
-                      height: dimension,
-                      bitsPerComponent: 8,
-                      bytesPerRow: 0,
-                      space: colorSpace,
-                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-                  ) else {
-                return nil
-            }
+        from image: NSImage,
+        dimension: Int = 500,
+        backgroundColor: NSColor? = nil,
+        compressionQuality: Double = 0.85
+    ) -> Data? {
+        let source = pixelSize(of: image)
+        guard dimension > 0, source.width > 0, source.height > 0 else { return nil }
 
-            let destRect = CGRect(x: 0, y: 0, width: dimension, height: dimension)
-            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
-            ctx.fill(destRect)
+        let side = CGFloat(dimension)
+        let fillColor = backgroundColor
+            ?? dominantColor(from: image)
+            ?? .white
 
-            var proposedRect = destRect
-            if let cgImage = image.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) {
-                ctx.interpolationQuality = .high
-                ctx.draw(cgImage, in: destRect)
-            } else {
-                let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = nsCtx
-                nsCtx.imageInterpolation = .high
-                image.draw(
-                    in: NSRect(origin: .zero, size: NSSize(width: dimension, height: dimension)),
-                    from: NSRect(origin: .zero, size: image.size),
-                    operation: .copy,
-                    fraction: 1.0
-                )
-                NSGraphicsContext.restoreGraphicsState()
-            }
+        let scale = min(side / source.width, side / source.height)
+        let drawWidth = max(1, round(source.width * scale))
+        let drawHeight = max(1, round(source.height * scale))
+        let destRect = CGRect(
+            x: round((side - drawWidth) / 2),
+            y: round((side - drawHeight) / 2),
+            width: drawWidth,
+            height: drawHeight
+        )
 
-            guard let outImage = ctx.makeImage() else { return nil }
-
-            let data = NSMutableData()
-            guard let dest = CGImageDestinationCreateWithData(
-                data,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-            ) else {
-                return nil
-            }
-
-            let options: [CFString: Any] = [
-                kCGImageDestinationLossyCompressionQuality: compressionQuality
-            ]
-            CGImageDestinationAddImage(dest, outImage, options as CFDictionary)
-            guard CGImageDestinationFinalize(dest) else { return nil }
-
-            return data as Data
+        return renderJPEG(
+            canvasSize: CGSize(width: side, height: side),
+            fillColor: fillColor,
+            compressionQuality: compressionQuality
+        ) { ctx in
+            drawImage(image, in: destRect, ctx: ctx)
         }
-
+    }
 
     static func pixelSize(of image: NSImage) -> CGSize {
         if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
@@ -142,147 +74,157 @@ enum ArtworkProcessor {
         }
         return image.size
     }
+
+    static func dominantColor(from image: NSImage, sampleSize: Int = 24) -> NSColor? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        return dominantColor(from: cgImage, sampleSize: sampleSize)
+    }
+
+    static func dominantColor(from cgImage: CGImage, sampleSize: Int = 24) -> NSColor? {
+        let size = max(1, sampleSize)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: size,
+                  height: size,
+                  bitsPerComponent: 8,
+                  bytesPerRow: size * 4,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+
+        ctx.interpolationQuality = .medium
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        guard let raw = ctx.data else { return nil }
+        let bytes = raw.bindMemory(to: UInt8.self, capacity: size * size * 4)
+
+        var totalR = 0.0, totalG = 0.0, totalB = 0.0, totalWeight = 0.0
+        for i in stride(from: 0, to: size * size * 4, by: 4) {
+            let alpha = Double(bytes[i + 3]) / 255.0
+            guard alpha >= 0.05 else { continue }
+            // premultipliedLast already stores alpha-weighted RGB channels.
+            totalR += Double(bytes[i])
+            totalG += Double(bytes[i + 1])
+            totalB += Double(bytes[i + 2])
+            totalWeight += alpha
+        }
+
+        guard totalWeight > 0 else { return nil }
+        
+        let red = CGFloat((totalR / totalWeight) / 255.0)
+        let green = CGFloat((totalG / totalWeight) / 255.0)
+        let blue = CGFloat((totalB / totalWeight) / 255.0)
+        let alpha: CGFloat = 1.0
+
+        let sampled = NSColor(
+            red: red,
+            green: green,
+            blue: blue,
+            alpha: alpha
+        )
+        
+        return sampled.boostingSaturation(by: 1.25)
+    }
+
+    // MARK: - Shared Rendering
+
+    private static func renderJPEG(
+        canvasSize: CGSize,
+        fillColor: NSColor?,
+        compressionQuality: Double,
+        draw: (CGContext) -> Void
+    ) -> Data? {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: Int(canvasSize.width),
+                  height: Int(canvasSize.height),
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ) else {
+            return nil
+        }
+
+        if let fillColor, let cgColor = fillColor.usingColorSpace(.sRGB)?.cgColor {
+            ctx.setFillColor(cgColor)
+            ctx.fill(CGRect(origin: .zero, size: canvasSize))
+        }
+
+        ctx.interpolationQuality = .high
+        draw(ctx)
+
+        guard let outImage = ctx.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(
+            data,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: compressionQuality
+        ]
+        CGImageDestinationAddImage(dest, outImage, options as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
+    }
+
+    private static func drawImage(_ image: NSImage, in rect: CGRect, ctx: CGContext) {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            ctx.draw(cgImage, in: rect)
+            return
+        }
+        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+        nsCtx.imageInterpolation = .high
+        image.draw(in: rect, from: .zero, operation: .copy, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+    }
 }
 
-// MARK: - Square Cover Canvas
 
-/// Centers a rectangular book cover on a square JPEG filled with its alpha-weighted average color.
+/*
+// Temporary compatibility shim while migrating BookInfoSheet / cover-canvas callers.
 enum CoverCanvasProcessor {
     static func squareJPEGData(
         from image: NSImage,
         backgroundColor: NSColor? = nil,
         jpegQuality: CGFloat = 0.88
     ) -> Data? {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
-        }
-
-        let sourceWidth = cgImage.width
-        let sourceHeight = cgImage.height
-        guard sourceWidth > 0, sourceHeight > 0 else { return nil }
-
-        let fillColor = backgroundColor
-            ?? dominantColor(from: cgImage)
-            ?? .white
-
-        let side = max(sourceWidth, sourceHeight)
-        let xOffset = CGFloat(side - sourceWidth) / 2.0
-        let yOffset = CGFloat(side - sourceHeight) / 2.0
-
-        guard let bitmapRep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: side,
-            pixelsHigh: side,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            return nil
-        }
-
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-
-        guard let context = NSGraphicsContext(bitmapImageRep: bitmapRep) else {
-            return nil
-        }
-        NSGraphicsContext.current = context
-
-        fillColor.setFill()
-        NSRect(x: 0, y: 0, width: side, height: side).fill()
-
-        context.cgContext.draw(
-            cgImage,
-            in: CGRect(x: xOffset, y: yOffset, width: CGFloat(sourceWidth), height: CGFloat(sourceHeight))
-        )
-
-        context.flushGraphics()
-
-        return bitmapRep.representation(
-            using: .jpeg,
-            properties: [.compressionFactor: jpegQuality]
+        let size = ArtworkProcessor.pixelSize(of: image)
+        let side = Int(max(size.width, size.height).rounded())
+        return ArtworkProcessor.squareJPEGData(
+            from: image,
+            dimension: side,
+            backgroundColor: backgroundColor,
+            compressionQuality: Double(jpegQuality)
         )
     }
-    
+
     static func dominantColor(from cgImage: CGImage, sampleSize: Int = 24) -> NSColor? {
-        let width = max(1, sampleSize)
-        let height = max(1, sampleSize)
-        
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-        
-        context.interpolationQuality = .medium
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        
-        guard let pixelData = context.data else { return nil }
-        let bytes = pixelData.bindMemory(to: UInt8.self, capacity: width * height * 4)
-        
-        var totalR: Double = 0
-        var totalG: Double = 0
-        var totalB: Double = 0
-        var totalWeight: Double = 0
-        
-        for i in stride(from: 0, to: width * height * 4, by: 4) {
-            let a = Double(bytes[i + 3]) / 255.0
-            if a < 0.05 { continue }
-            
-            // Un-premultiply if needed, then weight by alpha
-            let r = Double(bytes[i]) / a
-            let g = Double(bytes[i + 1]) / a
-            let b = Double(bytes[i + 2]) / a
-            
-            totalR += r * a
-            totalG += g * a
-            totalB += b * a
-            totalWeight += a
-        }
-        
-        guard totalWeight > 0 else { return nil }
-        
-        let sampled = NSColor(
-            red: CGFloat((totalR / totalWeight) / 255.0),
-            green: CGFloat((totalG / totalWeight) / 255.0),
-            blue: CGFloat((totalB / totalWeight) / 255.0),
-            alpha: 1.0
-        )
+        ArtworkProcessor.dominantColor(from: cgImage, sampleSize: sampleSize)
+    }
+}
+*/
 
-        return sampled.boostingSaturation(by: 1.25)
+private extension NSColor {
+    func boostingSaturation(by factor: CGFloat = 1.25, minimumSaturation: CGFloat = 0.0) -> NSColor {
+        guard let hsb = usingColorSpace(.deviceRGB) ?? usingColorSpace(.sRGB) else { return self }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        hsb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        let boosted = min(max(saturation * factor, minimumSaturation), 1.0)
+        return NSColor(hue: hue, saturation: boosted, brightness: brightness, alpha: alpha)
     }
 }
 
-
-extension NSColor {
-func boostingSaturation(by factor: CGFloat = 1.25, minimumSaturation: CGFloat = 0.0) -> NSColor {
-    guard let hsb = usingColorSpace(.deviceRGB) ?? usingColorSpace(.sRGB) else {
-        return self
-    }
-
-    var hue: CGFloat = 0
-    var saturation: CGFloat = 0
-    var brightness: CGFloat = 0
-    var alpha: CGFloat = 0
-
-    hsb.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-
-    let boostedSaturation = min(max(saturation * factor, minimumSaturation), 1.0)
-    return NSColor(
-        hue: hue,
-        saturation: boostedSaturation,
-        brightness: brightness,
-        alpha: alpha
-    )
-}
-}

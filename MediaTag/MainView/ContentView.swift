@@ -115,6 +115,11 @@ struct ContentView: View {
     @State private var savedProgress: Double = 0
     @State private var saveErrorMessage: String?
     
+    @State private var ingestProgress: Double = 0
+    @State private var isIngesting: Bool = false
+    @State private var ingestStatus: String = ""
+    
+    
     @StateObject private var patternStore = TagPatternStore()
     
     @State private var showingTagRenamer = false
@@ -122,10 +127,15 @@ struct ContentView: View {
     @State private var showingAlbumMatcher = false
     @State private var showingExportSheet = false
  
-    
-    private var sortedTracks: [TrackItem] {
-        tracks.sorted(using: sortOrder)
+    @State private var sortedTrackIDs: [UUID] = []
+    @State private var trackByID: [UUID: TrackItem] = [:]
+
+    @State private var sortedTracks: [TrackItem] = []
+
+    private func rebuildSortCache() {
+        sortedTracks = tracks.sorted(using: sortOrder)
     }
+
     
     private var selectedTracks: [TrackItem] {
         tracks.filter { selectedIDs.contains($0.id) }
@@ -155,6 +165,8 @@ struct ContentView: View {
     @State private var previewPlayer = GaplessAudioPreviewPlayer()
     
     @Environment(InspectorState.self) private var inspectorState
+    
+    private static let supportedExtensions: Set<String> = ["mp3", "flac", "m4a"]
     
     // MARK: - Main Layout & Sheets
 
@@ -402,7 +414,16 @@ struct ContentView: View {
                     await ingestBatch(urls: batch)
                 }
             }
-
+            
+            .onChange(of: sortOrder) { _, _ in
+                rebuildSortCache()
+            }
+            
+            .onChange(of: tracks) { _, _ in
+                rebuildSortCache()
+            }
+            
+            
             .onAppear {
                 drainPendingURLs()
             }
@@ -412,7 +433,8 @@ struct ContentView: View {
                 tracks: $tracks,
                 selectedIDs: selectedIDs,
                 lastActionSummary: $lastActionSummary,
-                onRecordEdit: recordTrackEdit
+                onRecordEdit: recordTrackEdit,
+                onRemoveArtwork: removeArtworkFromSelection
             )
             .environment(inspectorState)
         }
@@ -510,7 +532,17 @@ struct ContentView: View {
                 .opacity(isSaving ? 1 : 0)
                 .accessibilityHidden(!isSaving)
 
-                
+                if isIngesting {
+                    HStack(spacing: 6) {
+                        ProgressView(value: ingestProgress)
+                            .progressViewStyle(.linear)
+                            .frame(width: 72)
+                        Text("\(Int(ingestProgress * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                }
             }
 
             Text("\(tracks.count) files · \(lastActionSummary)")
@@ -784,66 +816,154 @@ struct ContentView: View {
 
     /// Expands folders, deduplicates URLs within the batch (and against existing tracks in Add mode),
     /// reads tags + durations, applies display fallbacks, and records the load as one undoable edit.
+    ///
+  
+   
+    
     func ingestBatch(urls: [URL]) async {
         var seenBatchURLs = Set<URL>()
-            var audioURLs: [URL] = []
-        
-        
+        var audioURLs: [URL] = []
+
         for url in urls {
             for candidate in collectAudioURLs(from: url) where seenBatchURLs.insert(candidate).inserted {
                 audioURLs.append(candidate)
             }
         }
-        
-        var newItems: [TrackItem] = []
-        newItems.reserveCapacity(audioURLs.count)
-        
-        for fileURL in audioURLs {
-            let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
-            let meta = tagStore.readMetadata(from: fileURL)
-            let durationMs = await durationLoader.durationMs(for: fileURL)
-            
-            newItems.append(
-                TrackItem(
-                    url: fileURL,
-                    title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
-                    artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
-                    album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
-                    albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
-                    genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
-                    year: (meta.year?.isEmpty == false) ? meta.year! : "",
-                    trackNumber: meta.trackNumber,
-                    discNumber: meta.discNumber,
-                    comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
-                    trackTotal: meta.trackTotal,
-                    discTotal: meta.discTotal,
-                    artworkData: meta.artworkData,
-                    fileName: fileURL.lastPathComponent,
-                    durationMs: durationMs
-                )
-            )
-        }
-        
-        let batchLabel = formatBatchNoun(for: newItems)
 
+        let totalCount = audioURLs.count
+        guard totalCount > 0 else { return }
+
+        // Capture snapshots needed off-actor
+        let tagStore = self.tagStore
+        let durationLoader = self.durationLoader
+        let existingURLs = (dropMode == .replace) ? Set<URL>() : Set(tracks.map(\.url))
+        let candidateURLs = (dropMode == .replace)
+            ? audioURLs
+            : audioURLs.filter { !existingURLs.contains($0) }
+
+        // Defer progress UI slightly so small drops don't flicker
+ 
+        let candidateCount = candidateURLs.count
+        let showProgressTask = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self.ingestProgress = 0
+                self.ingestStatus = "Reading \(candidateCount) files…"
+                self.isIngesting = true
+            }
+        }
+
+        defer {
+            showProgressTask.cancel()
+            isIngesting = false
+            ingestProgress = 0
+            ingestStatus = ""
+        }
+
+        let maxConcurrency = 6
+        let chunkSize = 25 // keeps UI updates & memory pressure predictable on 200+ files
+        var newItems: [TrackItem] = []
+        newItems.reserveCapacity(candidateURLs.count)
+
+        var completed = 0
+        var lastReportTime = ContinuousClock.now
+
+        for chunkStart in stride(from: 0, to: candidateURLs.count, by: chunkSize) {
+            if Task.isCancelled { return }
+            let chunkEnd = min(chunkStart + chunkSize, candidateURLs.count)
+            let chunk = Array(candidateURLs[chunkStart..<chunkEnd])
+
+            let chunkItems: [TrackItem] = await Task.detached(priority: .userInitiated) {
+                await withTaskGroup(of: (Int, TrackItem).self) { group in
+                    var nextIndex = 0
+                    let activeLimit = min(maxConcurrency, chunk.count)
+
+                    func enqueueNext() {
+                        guard nextIndex < chunk.count else { return }
+                        let idx = nextIndex
+                        let fileURL = chunk[idx]
+                        nextIndex += 1
+
+                        group.addTask {
+                            let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
+                            let meta = await MainActor.run {
+                                    tagStore.readMetadata(from: fileURL)
+                                }
+                            let durationMs = await durationLoader.durationMs(for: fileURL)
+
+                            // Deduplicates in-place: only stores `meta.artworkData` in ArtworkStore if unseen.
+                            
+                            let artworkID: String?
+                            if let rawArtwork = meta.artworkData, !rawArtwork.isEmpty {
+                                artworkID = await ArtworkStore.shared.intern(rawArtwork)
+                            } else {
+                                artworkID = nil
+                            }
+                            //let artworkID = await ArtworkStore.shared.intern(meta.artworkData)
+
+                            let item = TrackItem(
+                                url: fileURL,
+                                title: (meta.title?.isEmpty == false) ? meta.title! : fallbackTitle,
+                                artist: (meta.artist?.isEmpty == false) ? meta.artist! : "Unknown Artist",
+                                album: (meta.album?.isEmpty == false) ? meta.album! : "Unknown Album",
+                                albumArtist: (meta.albumArtist?.isEmpty == false) ? meta.albumArtist! : "",
+                                genre: (meta.genre?.isEmpty == false) ? meta.genre! : "",
+                                year: (meta.year?.isEmpty == false) ? meta.year! : "",
+                                trackNumber: meta.trackNumber,
+                                discNumber: meta.discNumber,
+                                comment: (meta.comment?.isEmpty == false) ? meta.comment! : "",
+                                trackTotal: meta.trackTotal,
+                                discTotal: meta.discTotal,
+                                artworkData: nil, // drop duplicate raw buffer; resolve via ArtworkStore when saving/rendering
+                                artworkID: artworkID,
+                                fileName: fileURL.lastPathComponent,
+                                durationMs: durationMs
+                            )
+                            return (idx, item)
+                        }
+                    }
+
+                    for _ in 0..<activeLimit { enqueueNext() }
+
+                    var ordered = Array<TrackItem?>(repeating: nil, count: chunk.count)
+                    for await (idx, item) in group {
+                        ordered[idx] = item
+                        enqueueNext()
+                    }
+                    return ordered.compactMap { $0 }
+                }
+            }.value
+
+            newItems.append(contentsOf: chunkItems)
+            completed += chunkItems.count
+
+            let now = ContinuousClock.now
+            if now - lastReportTime >= .milliseconds(100) || completed == candidateURLs.count {
+                ingestProgress = Double(completed) / Double(max(1, candidateURLs.count))
+                lastReportTime = now
+            }
+            
+            rebuildSortCache()
+        }
+
+        let batchLabel = formatBatchNoun(for: newItems)
         if dropMode == .replace {
             recordTrackEdit(summary: "Replaced with \(newItems.count) \(batchLabel)") { currentTracks in
                 currentTracks = newItems
             }
             selectedIDs = Set(newItems.map(\.id))
         } else {
-            let existingURLs = Set(tracks.map(\.url))
-            let uniqueAdditions = newItems.filter { !existingURLs.contains($0.url) }
-            let addLabel = formatBatchNoun(for: uniqueAdditions)
-            recordTrackEdit(summary: "Added \(uniqueAdditions.count) \(addLabel)") { currentTracks in
-                currentTracks.append(contentsOf: uniqueAdditions)
+            recordTrackEdit(summary: "Added \(newItems.count) \(batchLabel)") { currentTracks in
+                currentTracks.append(contentsOf: newItems)
             }
-            if !uniqueAdditions.isEmpty {
-                selectedIDs = Set(uniqueAdditions.map(\.id))
+            if !newItems.isEmpty {
+                selectedIDs = Set(newItems.map(\.id))
             }
         }
-        
     }
+    
+    
     
     private func formatBatchNoun(for items: [TrackItem]) -> String {
         let extensions = Set(items.map { $0.url.pathExtension.lowercased() })
@@ -888,7 +1008,18 @@ struct ContentView: View {
         selectedIDs.subtract(ids)
     }
     
-    private static let supportedExtensions: Set<String> = ["mp3", "flac","m4a"]
+    private func removeArtworkFromSelection() {
+        let targetIDs = selectedIDs
+        guard !targetIDs.isEmpty else { return }
+
+        recordTrackEdit(summary: "Remove Artwork") { tracks in
+            for index in tracks.indices where targetIDs.contains(tracks[index].id) {
+                tracks[index].artworkID = nil
+                tracks[index].isDirty = true
+            }
+        }
+        rebuildSortCache()
+    }
 
     /// Recursively collects supported regular audio files (skipping hidden files), sorted naturally by name.
     private func collectAudioURLs(from url: URL) -> [URL] {
@@ -1102,7 +1233,13 @@ struct ContentView: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedGenre = candidate.genre?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-
+        
+        var coverArtworkID: String?
+        if selection.applyArtwork, let coverData = candidate.squareCoverData, !coverData.isEmpty {
+            coverArtworkID = ArtworkStore.shared.intern(coverData)
+        }
+        
+        
         recordTrackEdit(summary: "Apply book metadata") { workingTracks, summary in
             var updatedCount = 0
 
@@ -1138,9 +1275,9 @@ struct ContentView: View {
                     changed = true
                 }
                 if selection.applyArtwork,
-                   let coverData = candidate.squareCoverData,
-                   workingTracks[index].artworkData != coverData {
-                    workingTracks[index].artworkData = coverData
+                   let coverData = candidate.squareCoverData, !coverData.isEmpty,
+                   workingTracks[index].artworkID != coverArtworkID {
+                    workingTracks[index].artworkID = coverArtworkID
                     changed = true
                 }
                 if changed {
@@ -1169,6 +1306,11 @@ struct ContentView: View {
             return ArtworkProcessor.squareJPEGData(from: image, dimension: 500)
         }()
 
+        var matchedArtworkID: String?
+        if let artData = resizedArtworkData, !artData.isEmpty {
+            matchedArtworkID = ArtworkStore.shared.intern(artData)
+        }
+        
         recordTrackEdit(summary: "Match Album: \(result.release.title)") { workingTracks, summary in
             var updatedCount = 0
             for index in workingTracks.indices where targetIDs.contains(workingTracks[index].id) {
@@ -1196,10 +1338,12 @@ struct ContentView: View {
                     didChange = true
                 }
 
-                if let artData = resizedArtworkData, workingTracks[index].artworkData != artData {
-                    workingTracks[index].artworkData = artData
+                if let artData = resizedArtworkData, !artData.isEmpty,
+                   workingTracks[index].artworkID != matchedArtworkID {
+                    workingTracks[index].artworkID = matchedArtworkID
                     didChange = true
                 }
+                
                 if let genre = result.genre,
                    workingTracks[index].genre != genre {
                     workingTracks[index].genre = genre

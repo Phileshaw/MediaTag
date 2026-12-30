@@ -381,7 +381,7 @@ struct BookInfoSheet: View {
                    let http = response as? HTTPURLResponse,
                    (200...299).contains(http.statusCode),
                    let nsImage = NSImage(data: imageData),
-                   let squared = CoverCanvasProcessor.squareJPEGData(from: nsImage) {
+                   let squared = ArtworkProcessor.squareJPEGData(from: nsImage, dimension: 500) {
                     if let currentIndex = candidates.firstIndex(where: { $0.id == id }) {
                         candidates[currentIndex].squareCoverData = squared
                     }
