@@ -152,9 +152,44 @@ struct AlbumMatcherView: View {
     
     @State private var releaseGroupCache = ReleaseGroupCache()
 
+    @State private var isCoverArtInspectorPresented = false
+    
     @Environment(InspectorState.self) private var inspectorState
     
     private let matcher = ReleaseMatcher()
+    
+    private var coverArtNSImage: NSImage? {
+        guard let _ = coverArt else { return nil }
+        if let data = coverArtData, let image = NSImage(data: data) {
+            return image
+        }
+        return nil
+    }
+
+    private var coverArtData: Data? {
+        guard let art = coverArt?.data else { return nil }
+        return art
+    }
+
+    private var coverArtPixelSize: CGSize? {
+        guard let art = coverArt else { return nil }
+        return CGSize(width: art.width, height: art.height)
+    }
+
+    private var suggestedCoverArtName: String {
+        guard let art = coverArt else { return "cover" }
+        return "cover_\(art.width)x\(art.height)"
+    }
+
+    private func copyCoverArtToPasteboard(_ image: NSImage) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if let data = coverArtData {
+            pb.setData(data, forType: .tiff) // or appropriate UTType/NSPasteboardType if raw JPEG/PNG
+        }
+        pb.writeObjects([image])
+    }
+    
     
     init(
         tracks: [TrackItem],
@@ -336,7 +371,24 @@ struct AlbumMatcherView: View {
                 coverArtView
                     .frame(width: 88, height: 88)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard coverArtNSImage != nil else { return }
+                        isCoverArtInspectorPresented = true
+                    }
+                    .sheet(isPresented: $isCoverArtInspectorPresented) {
+                        if let image = coverArtNSImage {
+                            ArtworkInspectorPopoverView(
+                                image: image,
+                                pixelSize: coverArtPixelSize,
+                                suggestedName: suggestedCoverArtName,
+                                artworkData: coverArtData,
+                                onCopy: { copyCoverArtToPasteboard(image) },
+                                onSave: nil
+                            )
+                        }
+                    }
+
                 if let art = coverArt {
                     Text("\(art.width)×\(art.height) \(art.isSquare ? "· Square" : "· Non-square")")
                         .font(.caption2.monospacedDigit())

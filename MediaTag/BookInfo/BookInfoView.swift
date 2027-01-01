@@ -13,7 +13,7 @@ import SwiftUI
 
 // MARK: - Book Lookup Sheet
 
-struct BookInfoSheet: View {
+struct BookInfoView: View {
     let initialAuthor: String
     let initialAlbum: String
     let onApply: (BookCandidate, BookFieldSelection) -> Void
@@ -32,6 +32,12 @@ struct BookInfoSheet: View {
     @State private var editableSynopsis: String = ""
     
     private let service = OpenLibraryService()
+    
+    
+    @State private var detailCoverImage: NSImage?
+    @State private var detailCoverData: Data?
+    @State private var isLoadingDetailCover = false
+    @State private var isDetailCoverInspectorPresented = false
     
     init(
         initialAuthor: String,
@@ -170,26 +176,46 @@ struct BookInfoSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .top, spacing: 12) {
-                            AsyncImage(url: candidate.coverURL) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
+                            Group {
+                                if let image = detailCoverImage {
+                                    Image(nsImage: image)
                                         .resizable()
                                         .aspectRatio(contentMode: .fit)
-                                case .failure:
+                                } else if isLoadingDetailCover {
+                                    ProgressView()
+                                } else {
                                     Image(systemName: "book")
                                         .font(.largeTitle)
                                         .foregroundStyle(.secondary)
-                                case .empty:
-                                    ProgressView()
-                                @unknown default:
-                                    EmptyView()
                                 }
                             }
                             .frame(width: 72, height: 104)
                             .background(Color.secondary.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
-                            
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                guard detailCoverImage != nil else { return }
+                                isDetailCoverInspectorPresented = true
+                            }
+                            .sheet(isPresented: $isDetailCoverInspectorPresented) {
+                                if let image = detailCoverImage {
+                                    let rep = image.representations.first
+                                    let pixelSize = rep.map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
+                                    ArtworkInspectorPopoverView(
+                                        image: image,
+                                        pixelSize: pixelSize,
+                                        suggestedName: candidate.title,
+                                        artworkData: detailCoverData,
+                                        onCopy: {
+                                            let pb = NSPasteboard.general
+                                            pb.clearContents()
+                                            pb.writeObjects([image])
+                                        },
+                                        onSave: nil
+                                    )
+                                }
+                            }
+
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(candidate.title)
                                     .font(.title3.bold())
@@ -202,45 +228,41 @@ struct BookInfoSheet: View {
                                 }
                             }
                         }
-                        
+
                         Divider()
-                        
+
                         Text("Fields to Apply")
                             .font(.subheadline.weight(.semibold))
-                        
+
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Author: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAuthor)
                                 .disabled(candidate.authorName.isEmpty)
-                            
+
                             Toggle("Album Artist: \(candidate.authorName.isEmpty ? "—" : candidate.authorName)", isOn: $fieldSelection.applyAlbumArtist)
                                 .disabled(candidate.authorName.isEmpty)
-                            
+
                             Toggle("Album: \(candidate.title)", isOn: $fieldSelection.applyAlbum)
-                            
+
                             Toggle(
                                 "Year: \(candidate.firstPublishYear.map(String.init) ?? "—")",
                                 isOn: $fieldSelection.applyYear
                             )
                             .disabled(candidate.firstPublishYear == nil)
-                            
+
                             Toggle("Artwork (Square Canvas)", isOn: $fieldSelection.applyArtwork)
                                 .disabled(candidate.squareCoverData == nil)
-                            
+
                             HStack(spacing: 8) {
                                 Toggle("Genre:", isOn: $fieldSelection.applyGenre)
                                     .disabled(editableGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                
+
                                 TextField("Enter or choose subject", text: $editableGenre)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: editableGenre) { _, newValue in
                                         let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                        if hasText {
-                                            fieldSelection.applyGenre = true
-                                        } else {
-                                            fieldSelection.applyGenre = false
-                                        }
+                                        fieldSelection.applyGenre = hasText
                                     }
-                                
+
                                 if !candidate.subjects.isEmpty {
                                     Menu {
                                         ForEach(candidate.subjects, id: \.self) { subject in
@@ -258,18 +280,18 @@ struct BookInfoSheet: View {
                                     .help("Choose from Open Library subjects")
                                 }
                             }
-                            
+
                             HStack {
                                 Toggle("Comments (Synopsis)", isOn: $fieldSelection.applyComments)
                                     .toggleStyle(.checkbox)
                                     .disabled(editableSynopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                
+
                                 if isLoadingSynopsis {
                                     ProgressView()
                                         .controlSize(.small)
                                 }
                             }
-                            
+
                             TextEditor(text: $editableSynopsis)
                                 .font(.callout)
                                 .frame(minHeight: 90, maxHeight: 150)
@@ -282,11 +304,7 @@ struct BookInfoSheet: View {
                                 )
                                 .onChange(of: editableSynopsis) { _, newValue in
                                     let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    if hasText {
-                                        fieldSelection.applyComments = true
-                                    } else {
-                                        fieldSelection.applyComments = false
-                                    }
+                                    fieldSelection.applyComments = hasText
                                 }
                                 .onChange(of: selectedCandidateID) { _, _ in
                                     let initialSynopsis = selectedCandidate?.synopsis ?? ""
@@ -295,9 +313,33 @@ struct BookInfoSheet: View {
                                 }
                         }
                         .toggleStyle(.checkbox)
-                        
                     }
                     .padding(16)
+                }
+                .task(id: selectedCandidateID) {
+                    isDetailCoverInspectorPresented = false
+                    detailCoverImage = nil
+                    detailCoverData = nil
+
+                    if let squareData = candidate.squareCoverData,
+                       let squareImage = NSImage(data: squareData) {
+                        detailCoverData = squareData
+                        detailCoverImage = squareImage
+                        isLoadingDetailCover = false
+                        return
+                    }
+
+                    guard candidate.coverURL != nil else {
+                        isLoadingDetailCover = false
+                        return
+                    }
+
+                    isLoadingDetailCover = true
+                    if let loaded = await BookCoverLoader.shared.load(from: candidate.coverURL) {
+                        detailCoverData = loaded.data
+                        detailCoverImage = loaded.image
+                    }
+                    isLoadingDetailCover = false
                 }
             } else {
                 ContentUnavailableView(
@@ -333,6 +375,35 @@ struct BookInfoSheet: View {
         .padding(.vertical, 12)
     }
     
+    
+    @MainActor
+    final class BookCoverLoader {
+        static let shared = BookCoverLoader()
+
+        private let cache = NSCache<NSURL, CachedCover>()
+
+        private final class CachedCover {
+            let data: Data
+            let image: NSImage
+            init(data: Data, image: NSImage) {
+                self.data = data
+                self.image = image
+            }
+        }
+
+        func load(from url: URL?) async -> (image: NSImage, data: Data)? {
+            guard let url else { return nil }
+            if let cached = cache.object(forKey: url as NSURL) {
+                return (cached.image, cached.data)
+            }
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = NSImage(data: data) else {
+                return nil
+            }
+            cache.setObject(CachedCover(data: data, image: image), forKey: url as NSURL)
+            return (image, data)
+        }
+    }
     // MARK: - Network Loading
     
     private func runSearch() async {

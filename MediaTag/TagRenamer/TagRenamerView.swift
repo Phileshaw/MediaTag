@@ -262,6 +262,8 @@ struct TagRenamerView: View {
         }
         .padding(18)
         .frame(width: 620)
+        
+
     }
     
 
@@ -424,16 +426,133 @@ private func bindingForString(step: Binding<TagFormatStep>, key: String, default
     )
 }
 
+
+struct TagValidationIssue: Equatable, Sendable {
+    let stepIndex: Int
+    let target: String
+    let token: String?
+    let message: String
+}
+
+
+enum TagRenamerError: LocalizedError, Sendable {
+    case validationFailed([TagValidationIssue])
+
+    var errorDescription: String? {
+        guard case .validationFailed(let issues) = self else { return nil }
+        return issues
+            .map { "Step \($0.stepIndex + 1) (\($0.target)): \($0.message)" }
+            .joined(separator: "\n")
+    }
+}
+
+struct NumericTokenModifier: Equatable, Sendable {
+    let token: String        // "%track" or "%disc"
+    let rawToken: String     // e.g. "%track:12"
+    let width: Int?          // nil if non-numeric / unparseable
+    let range: Range<String.Index>
+}
 // MARK: - Tag Renamer Engine
 
 enum TagRenamer {
+
+    static func validate(steps: [TagFormatStep]) -> [TagValidationIssue] {
+        var issues: [TagValidationIssue] = []
+
+        for (stepIndex, step) in steps.enumerated() {
+            // Adjust `step.pattern` to match your TagFormatStep template property.
+            let pattern = step.pattern
+            let target = String(describing: step.targetField)
+
+            // 1. Padding-width check (%track:N / %disc:N)
+            for match in numericTokenModifiers(in: pattern) {
+                let width = match.width ?? 0
+                if match.width == 0 {
+                    issues.append(
+                        TagValidationIssue(
+                            stepIndex: stepIndex,
+                            target: target,
+                            token: match.token,
+                            message: "Padding width must be between 1 and 9."
+                        )
+                    )
+                } else if width > 9 {
+                    issues.append(
+                        TagValidationIssue(
+                            stepIndex: stepIndex,
+                            target: target,
+                            token: match.token,
+                            message: "Padding width \(width) is too large (max 9)."
+                        )
+                    )
+                }
+            }
+
+            // 2. Hook for future step-level rules (e.g. disallowed target/function combos).
+        }
+
+        return issues
+    }
+
+    private static let numericTokens = ["%disc", "%track"] // longest first
+
+    static func numericTokenModifiers(in pattern: String) -> [NumericTokenModifier] {
+        var matches: [NumericTokenModifier] = []
+        var index = pattern.startIndex
+
+        while index < pattern.endIndex {
+            guard pattern[index] == "%",
+                  let token = numericTokens.first(where: { pattern[index...].hasPrefix($0) }) else {
+                index = pattern.index(after: index)
+                continue
+            }
+
+            let afterToken = pattern.index(index, offsetBy: token.count)
+            guard afterToken < pattern.endIndex, pattern[afterToken] == ":" else {
+                index = afterToken
+                continue
+            }
+
+            let digitsStart = pattern.index(after: afterToken)
+            var cursor = digitsStart
+            while cursor < pattern.endIndex, pattern[cursor].isASCII && pattern[cursor].isNumber {
+                cursor = pattern.index(after: cursor)
+            }
+
+            guard cursor > digitsStart else {
+                index = digitsStart
+                continue
+            }
+
+            let rawToken = String(pattern[index..<cursor])
+            let width = Int(pattern[digitsStart..<cursor])
+            matches.append(
+                NumericTokenModifier(
+                    token: token,
+                    rawToken: rawToken,
+                    width: width,
+                    range: index..<cursor
+                )
+            )
+            index = cursor
+        }
+
+        return matches
+    }
+
+    
     static func apply(
         steps: [TagFormatStep],
         tracks: inout [TrackItem],
         selectedIDs: Set<TrackItem.ID>,
         sortedOrder: [UUID]
-    ) {
+    ) throws {
         guard !steps.isEmpty, !selectedIDs.isEmpty else { return }
+
+        let issues = validate(steps: steps)
+        guard issues.isEmpty else {
+            throw TagRenamerError.validationFailed(issues)
+        }
 
         let selectedIndices = tracks.indices.filter { selectedIDs.contains(tracks[$0].id) }
         guard !selectedIndices.isEmpty else { return }
@@ -454,8 +573,7 @@ enum TagRenamer {
                         startNumber: startNumber,
                         useLeadingZeros: useLeadingZeros
                     )
- 
-                }else{
+                } else {
                     for (matchIndex, trackIdx) in selectedIndices.enumerated() {
                         tracks[trackIdx] = applyStep(step, to: tracks[trackIdx], index: matchIndex)
                     }
@@ -473,9 +591,8 @@ enum TagRenamer {
             }
         }
     }
-    
-    
-    
+
+
     private static func applyStep(
         _ step: TagFormatStep,
         to track: TrackItem,
@@ -688,3 +805,5 @@ enum TagRenamer {
         return String(value[start..<end])
     }
 }
+
+   

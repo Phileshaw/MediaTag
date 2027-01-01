@@ -168,6 +168,12 @@ struct ContentView: View {
     
     private static let supportedExtensions: Set<String> = ["mp3", "flac", "m4a"]
     
+    @State private var renameValidationAlertMessage: String?
+    @State private var isShowingRenameValidationAlert = false
+    
+    //@State private var validationErrorMessage: String?
+    //@State private var showValidationErrorAlert = false
+    
     // MARK: - Main Layout & Sheets
 
     var body: some View {
@@ -345,6 +351,11 @@ struct ContentView: View {
                 Text(saveErrorMessage ?? "An unknown error occurred while saving tags.")
             }
             
+            .alert("Renamer Validation Failed", isPresented: $isShowingRenameValidationAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(renameValidationAlertMessage ?? "Check your renamer steps.")
+            }
 
             .sheet(isPresented: $showingRenumberView) {
                 TrackRenumberView(
@@ -620,7 +631,7 @@ struct ContentView: View {
         let firstTrack = selectedTracks.first
         let targetIDs = selectedIDs
         // In bookInfoSheetView()
-        BookInfoSheet(
+        BookInfoView(
             initialAuthor: firstTrack?.artist ?? "",
             initialAlbum: firstTrack?.album ?? ""
         ) { candidate, selection in
@@ -1170,14 +1181,29 @@ struct ContentView: View {
     // MARK: - Tag Formatting & Undo/Redo
 
     private func handleApplyTagFormatSteps(_ steps: [TagFormatStep]) {
+        let issues = TagRenamer.validate(steps: steps)
+        guard issues.isEmpty else {
+            let error = TagRenamerError.validationFailed(issues)
+            renameValidationAlertMessage = error.errorDescription ?? "Invalid renamer pattern."
+            isShowingRenameValidationAlert = true
+            return
+        }
+
         let currentOrder = sortedTracks.map(\.id)
-        recordTrackEdit(summary: "Formatted \(selectedIDs.count) tracks") { currentTracks in
-            TagRenamer.apply(
-                steps: steps,
-                tracks: &currentTracks,
-                selectedIDs: selectedIDs,
-                sortedOrder: currentOrder
-            )
+        let selected = selectedIDs
+
+        recordTrackEdit(summary: "Formatted \(selected.count) tracks") { currentTracks in
+            do {
+                try TagRenamer.apply(
+                    steps: steps,
+                    tracks: &currentTracks,
+                    selectedIDs: selected,
+                    sortedOrder: currentOrder
+                )
+            } catch {
+                // Unexpected if validate(steps:) already passed, but surface it rather than silently dropping.
+                assertionFailure("TagRenamer.apply failed after pre-validation: \(error)")
+            }
         }
     }
     

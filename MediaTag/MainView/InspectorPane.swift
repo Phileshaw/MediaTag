@@ -34,7 +34,7 @@ struct InspectorPane: View {
     
     private let pngPasteboardType = NSPasteboard.PasteboardType(UTType.png.identifier)
     
-
+    
     // Buffered draft values; only fields recorded in `dirtyFields` are committed on Apply.
     @State private var titleDraft = ""
     @State private var artistDraft = ""
@@ -56,6 +56,8 @@ struct InspectorPane: View {
     
     //let previewPlayer: AudioPreviewPlayer
     
+    
+    @State private var isArtworkInspectorPresented = false
     
     @Environment(InspectorState.self) private var inspectorState
     
@@ -81,7 +83,7 @@ struct InspectorPane: View {
         let comment: String?
         let fileName: String?
     }
-
+    
     private var inspectedSnapshot: [InspectedTrackSnapshot] {
         selectedTracks.map { track in
             InspectedTrackSnapshot(
@@ -108,11 +110,11 @@ struct InspectorPane: View {
         } else {
             rawName = "artwork"
         }
-
+        
         let sanitized = TagRenamer.sanitizeFilename(rawName)
         return sanitized.isEmpty ? "artwork" : sanitized
     }
-
+    
     private var currentArtworkData: Data? {
         if let staged = stagedArtworkData {
             return staged
@@ -129,7 +131,7 @@ struct InspectorPane: View {
                 configuration.label
                     .foregroundStyle(.secondary)
                     .frame(width: 110, alignment: .leading)
-
+                
                 configuration.content
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -139,18 +141,18 @@ struct InspectorPane: View {
     }
     
     // MARK: - Form Body
-
+    
     var body: some View {
         
         Form {
-
+            
             Section("Selection") {
                 LabeledContent("Selected Files") {
                     Text("\(selectedTracks.count)")
                         .monospacedDigit()
                 }
             }
-
+            
             Section("Details") {
                 LabeledContent("Title") {
                     SelectOnClickTextField(text: draftBinding($titleDraft, field: .title))
@@ -158,46 +160,46 @@ struct InspectorPane: View {
                 
                 LabeledContent("Artist") {
                     SelectOnClickTextField(text: draftBinding($artistDraft, field: .artist))
-                        
+                    
                 }
                 
                 LabeledContent("Album") {
                     SelectOnClickTextField(text: draftBinding($albumDraft, field: .album))
-                       
+                    
                 }
                 LabeledContent("Album Artist") {
                     SelectOnClickTextField(text: draftBinding($albumArtistDraft, field: .albumArtist))
-                       
+                    
                 }
                 
                 HStack{
                     LabeledContent("Disc Number") {
                         SelectOnClickTextField(text: draftBinding($discDraft, field: .discNumber))
-                           
+                        
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                     
                     LabeledContent("Track Number") {
                         SelectOnClickTextField(text: draftBinding($trackDraft, field: .trackNumber))
-                            
+                        
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                     LabeledContent("Year") {
                         SelectOnClickTextField(text: draftBinding($yearDraft, field: .year))
-                            
+                        
                             .frame(width: 90)
                             .monospacedDigit()
                     }
                 }
-
+                
                 LabeledContent("Genre") {
                     SelectOnClickTextField(text: draftBinding($genreDraft, field: .genre))
-                      
+                    
                 }
-
-
+                
+                
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Comment")
                         .foregroundStyle(.primary)
@@ -206,7 +208,7 @@ struct InspectorPane: View {
                         .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 72)
                         .scrollContentBackground(.hidden)
                         .padding(4)
-                        
+                    
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color(nsColor: .textBackgroundColor))
@@ -216,11 +218,11 @@ struct InspectorPane: View {
                                 .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
                         )
                 }
-                        
+                
                 
             }
             .labeledContentStyle(InspectorRowStyle())
-
+            
             Section("Artwork") {
                 HStack {
                     Spacer()
@@ -241,11 +243,20 @@ struct InspectorPane: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 120, height: 120)
                         }
-                        
-                        
                     }
-                    
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard displayedArtworkImage != nil else { return }
+                        isArtworkInspectorPresented = true
+                    }
                     .contextMenu {
+                        Button("Inspect Artwork...") {
+                            isArtworkInspectorPresented = true
+                        }
+                        .disabled(displayedArtworkImage == nil)
+                        
+                        Divider()
+                        
                         Button("Copy Artwork") {
                             copyArtworkToPasteboard()
                         }
@@ -260,16 +271,17 @@ struct InspectorPane: View {
                             saveArtworkToDisk(data: data, suggestedName: suggestedArtworkName)
                         }
                         .disabled(displayedArtworkImage == nil)
+                        
                         Button("Remove Artwork", role: .destructive) {
                             onRemoveArtwork()
                         }
                         .disabled(!hasArtworkInSelection)
                     }
-                    
                     // Reset any unsaved artwork drop/paste when the track selection changes.
                     .onChange(of: selectedIDs) { _, _ in
                         stagedArtworkData = nil
                         stagedArtworkPreview = nil
+                        isArtworkInspectorPresented = false
                     }
                     .background(
                         RoundedRectangle(cornerRadius: 6)
@@ -303,35 +315,28 @@ struct InspectorPane: View {
                         handleArtworkPrepared(jpegData)
                         return true
                     }
+                    
                     Spacer()
                 }
-                
-                if let size = inspectorState.existingArtworkSize {
-                    let isLowRes = min(size.width, size.height) < 500
-                    HStack {
-                        Spacer()
-                        Label(
-                            "\(Int(size.width)) × \(Int(size.height)) px\(isLowRes ? " (< 500px)" : "")",
-                            systemImage: isLowRes ? "exclamationmark.triangle.fill" : "photo"
+                .sheet(isPresented: $isArtworkInspectorPresented) {
+                    if let image = displayedArtworkImage {
+                        ArtworkInspectorPopoverView(
+                            image: image,
+                            pixelSize: inspectorState.existingArtworkSize,
+                            suggestedName: suggestedArtworkName,
+                            artworkData: currentArtworkData,
+                            onCopy: copyArtworkToPasteboard,
+                            onSave: { data, name in
+                                saveArtworkToDisk(data: data, suggestedName: name)
+                            }
                         )
-                        .font(.caption)
-                        .foregroundStyle(isLowRes ? .orange : .secondary)
-                        Spacer()
                     }
-                }
-                
-                HStack {
-                    Spacer()
-                    Button("Choose Artwork...") {
-                        chooseArtworkFile()
-                    }
-                    Spacer()
                 }
             }
             .task(id: selectionArtworkKey) {
                 await refreshArtworkState()
             }
-
+            
             Section {
                 HStack {
                     Spacer()
@@ -344,7 +349,7 @@ struct InspectorPane: View {
             }
         }
         .formStyle(.grouped)
-   
+        
         
         .onAppear {
             reloadDrafts()
@@ -358,11 +363,11 @@ struct InspectorPane: View {
         }
     }
     
-
+    
     
     
     // MARK: - Artwork State
-
+    
     private func updateExistingArtworkSize() {
         if let image = displayedArtworkImage {
             inspectorState.existingArtworkSize = ArtworkProcessor.pixelSize(of: image)
@@ -376,35 +381,35 @@ struct InspectorPane: View {
         case varies
         case image(NSImage)
     }
-
+    
     @State private var artworkState: ArtworkState = .none
-
+    
     private struct SelectionArtworkKey: Equatable {
         let ids: [String?]
     }
-
+    
     private var selectionArtworkKey: SelectionArtworkKey {
         SelectionArtworkKey(ids: selectedTracks.map(\.artworkID))
     }
-
+    
     private func refreshArtworkState() async {
         let ids = selectedTracks.map(\.artworkID)
         guard !ids.isEmpty else {
             artworkState = .none
             return
         }
-
+        
         let first = ids[0]
         guard ids.allSatisfy({ $0 == first }) else {
             artworkState = .varies
             return
         }
-
+        
         guard let id = first else {
             artworkState = .none
             return
         }
-
+        
         let decoded = ArtworkStore.shared.image(for: id)
         guard !Task.isCancelled else { return }
         artworkState = decoded.map { .image($0) } ?? .none
@@ -412,7 +417,7 @@ struct InspectorPane: View {
     
     
     // MARK: - Draft Synchronization
-
+    
     /// Wraps a draft binding so any user edit automatically marks `field` as dirty for Apply.
     private func draftBinding(
         _ value: Binding<String>,
@@ -463,10 +468,10 @@ struct InspectorPane: View {
         return first.map(String.init) ?? ""
     }
     
-
+    
     
     // MARK: - Committing Edits
-
+    
     /// Commits only dirty fields (skipping any still showing "<varies>") and staged artwork
     /// as a single undoable edit across all selected tracks.
     private func applyInspectorEdits() {
@@ -572,9 +577,9 @@ struct InspectorPane: View {
         
     }
     
-
+    
     // MARK: - Artwork File & Pasteboard Actions
-
+    
     private func isImageFileURL(_ url: URL) -> Bool {
         guard url.isFileURL,
               let type = UTType(filenameExtension: url.pathExtension) else {
@@ -629,16 +634,16 @@ struct InspectorPane: View {
             saveArtworkToDisk(data: data, suggestedName: suggestedName)
         }
     }
-
+    
     private func saveArtworkToDisk(data: Data, suggestedName: String = "artwork") {
         let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47])
         let ext = isPNG ? "png" : "jpg"
-
+        
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(suggestedName).\(ext)"
         panel.allowedContentTypes = [isPNG ? .png : .jpeg]
         panel.canCreateDirectories = true
-
+        
         if panel.runModal() == .OK, let url = panel.url {
             try? data.write(to: url, options: .atomic)
         }
@@ -657,14 +662,14 @@ struct InspectorPane: View {
             } else {
                 sourceArtworkData = stagedArtworkData
             }
-
+            
             guard let image = displayedArtworkImage ?? sourceArtworkData.flatMap(NSImage.init(data:)) else {
                 return
             }
-
+            
             let pb = NSPasteboard.general
             pb.clearContents()
-
+            
             let dataToCopy = sourceArtworkData ?? ArtworkProcessor.prepareJPEGData(from: image)
             if let dataToCopy {
                 stagedArtworkData = dataToCopy
@@ -679,12 +684,12 @@ struct InspectorPane: View {
             }
         }
     }
-
+    
     /// Checks Finder file URLs first, then raw JPEG/PNG bytes (avoiding re-encoding), then generic NSImage.
     @MainActor
     private func pasteArtworkFromPasteboard() {
         let pb = NSPasteboard.general
-
+        
         // 1. File URLs copied in Finder
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let imageURL = urls.first(where: { isImageFileURL($0) }),
@@ -693,13 +698,13 @@ struct InspectorPane: View {
             handleArtworkPrepared(jpegData)
             return
         }
-
+        
         // 2. Prefer raw JPEG/PNG bytes first to avoid re-encoding
         if let rawData = pb.data(forType: jpegPasteboardType) ?? pb.data(forType: pngPasteboardType) {
             handleArtworkPrepared(rawData)
             return
         }
-
+        
         // 3. Fallback for external images (e.g., browser/Preview)
         if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
            let image = images.first,
@@ -707,5 +712,7 @@ struct InspectorPane: View {
             handleArtworkPrepared(jpegData)
         }
     }
+    
+
     
 }
