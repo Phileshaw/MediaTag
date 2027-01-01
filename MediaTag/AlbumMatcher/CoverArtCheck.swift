@@ -11,7 +11,7 @@ import AppKit
 
 // MARK: - Cover Art Inspection
 
-struct CoverArtCheck: Sendable {
+struct CoverArtCheck: Sendable, Equatable {
     let data: Data
     let image: NSImage
     let width: Int

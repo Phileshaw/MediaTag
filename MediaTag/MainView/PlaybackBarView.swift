@@ -133,7 +133,7 @@ struct PlaybackBarView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 14)
             Slider(value: volumeBinding, in: 0...1)
-                .frame(width: 90)
+                .frame(width: 150)
         }
     }
     

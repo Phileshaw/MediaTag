@@ -59,6 +59,12 @@ struct InspectorPane: View {
     
     @State private var isArtworkInspectorPresented = false
     
+    @State private var isArtworkHovered = false
+    
+    private var hasArtwork: Bool {
+        displayedArtworkImage != nil
+    }
+    
     @Environment(InspectorState.self) private var inspectorState
     
     private var selectedTracks: [TrackItem] {
@@ -244,7 +250,25 @@ struct InspectorPane: View {
                                 .frame(width: 120, height: 120)
                         }
                     }
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(
+                                (hasArtwork && isArtworkHovered) ? Color.accentColor : Color.secondary.opacity(0.35),
+                                lineWidth: (hasArtwork && isArtworkHovered) ? 2 : 1
+                            )
+                    }
+                    .onHover { hovering in
+                        updateArtworkHover(hovering && hasArtwork)
+                    }
+                    .onChange(of: displayedArtworkImage) { _, newImage in
+                        if newImage == nil {
+                            updateArtworkHover(false)
+                        }
+                    }
+                    .onDisappear {
+                        updateArtworkHover(false)
+                    }
                     .onTapGesture {
                         guard displayedArtworkImage != nil else { return }
                         isArtworkInspectorPresented = true
@@ -367,6 +391,16 @@ struct InspectorPane: View {
     
     
     // MARK: - Artwork State
+    
+    private func updateArtworkHover(_ shouldShowHand: Bool) {
+        guard shouldShowHand != isArtworkHovered else { return }
+        isArtworkHovered = shouldShowHand
+        if shouldShowHand {
+            NSCursor.pointingHand.push()
+        } else {
+            NSCursor.pop()
+        }
+    }
     
     private func updateExistingArtworkSize() {
         if let image = displayedArtworkImage {

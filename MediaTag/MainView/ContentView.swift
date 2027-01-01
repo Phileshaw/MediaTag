@@ -113,6 +113,8 @@ struct ContentView: View {
 
     @State private var isSaving = false
     @State private var savedProgress: Double = 0
+  
+    
     @State private var saveErrorMessage: String?
     
     @State private var ingestProgress: Double = 0
@@ -530,30 +532,38 @@ struct ContentView: View {
                 DropModePillSwitch(mode: $dropMode)
                 
                 Spacer(minLength: 8)
-
-                HStack(spacing: 6) {
-                    ProgressView(value: savedProgress)
-                        .progressViewStyle(.linear)
-                        .frame(width: 72)
-                    Text("\(Int(savedProgress * 100))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .trailing)
-                }
-                .opacity(isSaving ? 1 : 0)
-                .accessibilityHidden(!isSaving)
-
-                if isIngesting {
+                if(isSaving){
                     HStack(spacing: 6) {
+                        Text("Saving...")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 150, alignment: .trailing)
+                        ProgressView(value: savedProgress)
+                            .progressViewStyle(.linear)
+                            .frame(width: 200)
+                        Text("\(Int(savedProgress * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                }
+                
+                if(isIngesting){
+                    HStack(spacing: 6) {
+                        Text("Reading tags...")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 150, alignment: .trailing)
                         ProgressView(value: ingestProgress)
                             .progressViewStyle(.linear)
-                            .frame(width: 72)
+                            .frame(width: 200)
                         Text("\(Int(ingestProgress * 100))%")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
                 }
+                
             }
 
             Text("\(tracks.count) files · \(lastActionSummary)")
@@ -1086,6 +1096,7 @@ struct ContentView: View {
         
         isSaving = true
         savedProgress = 0
+        
         saveErrors.removeAll()
         saveErrorMessage = nil
         

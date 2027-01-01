@@ -154,6 +154,12 @@ struct AlbumMatcherView: View {
 
     @State private var isCoverArtInspectorPresented = false
     
+    @State private var isArtworkHovered = false
+
+    private var hasArtwork: Bool {
+        coverArt != nil
+    }
+    
     @Environment(InspectorState.self) private var inspectorState
     
     private let matcher = ReleaseMatcher()
@@ -549,28 +555,58 @@ struct AlbumMatcherView: View {
     
     @ViewBuilder
     private var coverArtView: some View {
-        if let art = coverArt {
-            Image(nsImage: art.image)
-                .resizable()
-                .scaledToFit()
-        } else if isLoadingCoverArt {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(.quaternary)
-                ProgressView()
-                    .controlSize(.small)
+        Group {
+            if let art = coverArt {
+                Image(nsImage: art.image)
+                    .resizable()
+                    .scaledToFit()
+            } else if isLoadingCoverArt {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(.quaternary)
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(.quaternary)
+                    Image(systemName: "opticaldisc")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                }
             }
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(.quaternary)
-                Image(systemName: "opticaldisc")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(
+                    (hasArtwork && isArtworkHovered) ? Color.accentColor : Color.secondary.opacity(0.35),
+                    lineWidth: (hasArtwork && isArtworkHovered) ? 2 : 1
+                )
+        }
+        .onHover { hovering in
+            updateArtworkHover(hovering && hasArtwork)
+        }
+        .onChange(of: coverArt) { _, newImage in
+            if newImage == nil {
+                updateArtworkHover(false)
             }
+        }
+        .onDisappear {
+            updateArtworkHover(false)
         }
     }
     
+    private func updateArtworkHover(_ shouldShowHand: Bool) {
+        guard shouldShowHand != isArtworkHovered else { return }
+        isArtworkHovered = shouldShowHand
+        if shouldShowHand {
+            NSCursor.pointingHand.push()
+        } else {
+            NSCursor.pop()
+        }
+    }
     
     private func formatDuration(seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite, seconds >= 0 else { return "–" }

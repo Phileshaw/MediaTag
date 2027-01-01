@@ -39,6 +39,12 @@ struct BookInfoView: View {
     @State private var isLoadingDetailCover = false
     @State private var isDetailCoverInspectorPresented = false
     
+    @State private var isArtworkHovered = false
+
+    private var hasArtwork: Bool {
+        detailCoverImage != nil
+    }
+    
     init(
         initialAuthor: String,
         initialAlbum: String,
@@ -192,7 +198,27 @@ struct BookInfoView: View {
                             .frame(width: 72, height: 104)
                             .background(Color.secondary.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .contentShape(Rectangle())
+                            .contentShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .strokeBorder(
+                                            (hasArtwork && isArtworkHovered) ? Color.accentColor : Color.secondary.opacity(0.35),
+                                            lineWidth: (hasArtwork && isArtworkHovered) ? 2 : 1
+                                        )
+                                }
+                                .onHover { hovering in
+                                    updateArtworkHover(hovering && hasArtwork)
+                                }
+                                .onChange(of: detailCoverImage) { _, newImage in
+                                    if newImage == nil {
+                                        updateArtworkHover(false)
+                                    }
+                                }
+                                .onDisappear {
+                                    updateArtworkHover(false)
+                                }
+                            
+                            
                             .onTapGesture {
                                 guard detailCoverImage != nil else { return }
                                 isDetailCoverInspectorPresented = true
@@ -348,6 +374,16 @@ struct BookInfoView: View {
                     description: Text("Choose a result on the left to inspect its details and choose which tags to apply.")
                 )
             }
+        }
+    }
+    
+    private func updateArtworkHover(_ shouldShowHand: Bool) {
+        guard shouldShowHand != isArtworkHovered else { return }
+        isArtworkHovered = shouldShowHand
+        if shouldShowHand {
+            NSCursor.pointingHand.push()
+        } else {
+            NSCursor.pop()
         }
     }
     
